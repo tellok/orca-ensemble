@@ -1174,9 +1174,9 @@ function continuationNotice(run) {
   const ids = tasks.slice(0, 24).map((t) => t.id).join(",") + (tasks.length > 24 ? "…" : "");
   return PLUGIN_MESSAGE_PREFIX + " " + run.id + " · " + tasks.length + " [" + ids + "] " + say(
     run,
-    "Idle with unfinished work. Check relevant results and dependencies only. Continue authorized independent work now, including local alternatives for blockers. Respect stops, locks, retry limits, permissions and independent acceptance. If all blocked, report each blocker and minimum unblock condition once. No polling or duplicate tasks.",
-    "空闲但未完成。按需核对相关结果和依赖，立即续派已授权的独立工作，优先解决本地可处理的阻塞。遵守停工指令、锁、重试上限、权限和独立验收。若全受阻，逐项说明最小解阻条件后等待，勿轮询、重复建卡或重复验证。",
-    "閒置但未完成。按需核對相關結果和依賴，立即續派已授權的獨立工作，優先解決本機可處理的阻塞。遵守停工指令、鎖、重試上限、權限和獨立驗收。若全受阻，逐項說明最小解阻條件後等待，勿輪詢或重複建卡。"
+    "Idle with unfinished work. Check relevant results and dependencies only. Continue authorized independent work now, including local alternatives for blockers. Respect stops, locks, retry limits, permissions and independent acceptance. Before declaring all blocked, check prior findings. For an unresolved technical question, delegate one authorized read-only comparison of alternatives and discriminating tests. Reclaim only safely handed-off idle slots if full. If still blocked, report each blocker and minimum unblock condition once. No polling or duplicate tasks.",
+    "空闲但未完成。按需核对相关结果和依赖，立即续派已授权的独立工作，优先解决本地可处理的阻塞。遵守停工指令、锁、重试上限、权限和独立验收。判定全受阻前先查已有结论。若仍有可在授权内解决的技术分歧，派一名成员做一次只读分析，给出等价方案、区分用例及审批边界。满员仅安全退役已交接的空闲岗。仍全受阻则逐项说明最小解阻条件后等待，勿轮询、重复建卡或重复验证。",
+    "閒置但未完成。按需核對相關結果和依賴，立即續派已授權的獨立工作，優先解決本機可處理的阻塞。遵守停工指令、鎖、重試上限、權限和獨立驗收。判定全受阻前先查既有結論。若仍有授權內可處理的技術分歧，派一名成員做一次唯讀分析，提出等價方案、區分案例及審批邊界。滿員僅安全退役已交接的閒置成員。仍全受阻則逐項說明最小解阻條件後等待，勿輪詢或重複建卡。"
   );
 }
 

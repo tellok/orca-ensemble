@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  reserveContinuation, addPost, addTasks, assignTasks, claimTask, completeTask, createRun, dispatchPlan, finishMember, inboxOf, inboxText, leadInbox, markInbox,
+  continuationNotice, reserveContinuation, addPost, addTasks, assignTasks, claimTask, completeTask, createRun, dispatchPlan, finishMember, inboxOf, inboxText, leadInbox, markInbox,
   markPlansNotified, MAX_DISPATCHES, mayTake, nextStep, normalizeRun, pendingPlans, rejectTask, releaseTask, retireRole, reviewPlan, runFinished, startRound,
   submitPlan, taskBoardText, taskOf, taskReady, unstaffedRoles, updateMember, updateTasks, upsertMember, waitingOn, TO_ALL, type Run,
   claimPaths, markVerdictsDelivered, retireMember, touchMember, undeliveredVerdicts, memberName, memberTitle,
@@ -507,6 +507,11 @@ describe("bounded continuation", () => {
     expect(reserveContinuation({ ...run, continuation: { failures: 2 } }, 0)).toBeNull();
     const once = reserveContinuation(run, 0)!;
     expect(once.continuation?.remaining).toHaveLength(4);
+    const notice = continuationNotice({ ...once, language: "zh" });
+    expect(notice).toContain("一次只读分析");
+    expect(notice).toContain("重试上限");
+    expect(notice).not.toContain("Schema");
+    expect(notice.length).toBeLessThan(350);
     const more = addTasks(once, [{title: "side", role: "missing"}], "lead", T).run;
     const done = (r: Run, id: string): Run => ({ ...r, tasks: r.tasks.map(t => t.id === id ? { ...t, state: "done" } : t) });
     expect(reserveContinuation(done(more, "T5"), 90000)).toBeNull();
