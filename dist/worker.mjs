@@ -8,8 +8,8 @@ var __export = (target, all) => {
 // src/worker/main.ts
 import { chmodSync as chmodSync3, realpathSync as realpathSync2, unlinkSync as unlinkSync3 } from "node:fs";
 import { createServer } from "node:net";
-import { homedir as homedir5 } from "node:os";
-import { dirname as dirname4, join as join10 } from "node:path";
+import { homedir as homedir6 } from "node:os";
+import { dirname as dirname4, join as join11 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -10130,7 +10130,7 @@ ${model ?? ""}`;
 // src/worker/api.ts
 import { existsSync as existsSync4 } from "node:fs";
 import { mkdir as mkdir2, writeFile as writeFile3 } from "node:fs/promises";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 
 // src/shared/planner.ts
 var EXAMPLE = {
@@ -10232,6 +10232,27 @@ function plannerPrompt(goal, file, language, installed = null) {
     "- Fixed roles own stable areas of the project (folders): 2 to 6, with separate work. Candidates are a pool of models the lead assigns work to by their notes: 2 to 4 that differ in strengths. Use either or both, never neither.",
     "- model may be empty (the CLI's default); otherwise use a model id that CLI accepts, such as opus / sonnet / haiku for claude."
   ].join("\n");
+}
+
+// src/worker/worker-goal.ts
+import { createHash as createHash2 } from "node:crypto";
+import { readFile as readFile2 } from "node:fs/promises";
+import { homedir as homedir3 } from "node:os";
+import { join as join4 } from "node:path";
+function policyKey(team) {
+  return createHash2("sha256").update(JSON.stringify([team.preset?.id, team.goal])).digest("hex");
+}
+async function workerTeam(team, lang, file = join4(homedir3(), ".orca-ensemble", "worker-goals.json")) {
+  if (!team.preset?.id || !team.goal.trim()) return team;
+  try {
+    const config2 = JSON.parse(await readFile2(file, "utf8"));
+    const policy = config2?.version === 1 && config2.policies?.[policyKey(team)];
+    if (typeof policy !== "string" || !policy.trim()) return team;
+    const hint = inLanguage(lang, "Full team policy if needed", "有疑问时查团队规则全文", "有疑問時查團隊規則全文");
+    return { ...team, goal: policy.trim() + "\n" + hint + `: agent-team read '{"view":"goal"}'` };
+  } catch {
+    return team;
+  }
 }
 
 // src/shared/flow.ts
@@ -10381,8 +10402,8 @@ function traceTask(was, task, actor, emit, delegation = false) {
 }
 
 // src/worker/collab.ts
-import { readFile as readFile4 } from "node:fs/promises";
-import { isAbsolute as isAbsolute2, join as join6 } from "node:path";
+import { readFile as readFile5 } from "node:fs/promises";
+import { isAbsolute as isAbsolute2, join as join7 } from "node:path";
 
 // src/worker/orchestra.ts
 var supported = null;
@@ -10600,8 +10621,8 @@ var Orchestra = class {
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
-import { readdir as readdir2, readFile as readFile2, rename, unlink, writeFile as writeFile2 } from "node:fs/promises";
-import { join as join4 } from "node:path";
+import { readdir as readdir2, readFile as readFile3, rename, unlink, writeFile as writeFile2 } from "node:fs/promises";
+import { join as join5 } from "node:path";
 var actors = new AsyncLocalStorage2();
 var asActor = (actor, work) => actors.run(actor, work);
 async function writeAtomic(file, text2) {
@@ -10623,7 +10644,7 @@ function dropStaleLaunches(index, at = Date.now()) {
 var Store = class {
   constructor(dir) {
     this.dir = dir;
-    mkdirSync(join4(dir, "runs"), { recursive: true });
+    mkdirSync(join5(dir, "runs"), { recursive: true });
   }
   runs = /* @__PURE__ */ new Map();
   queues = /* @__PURE__ */ new Map();
@@ -10635,13 +10656,13 @@ var Store = class {
   load() {
     this.loaded ??= (async () => {
       try {
-        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile2(join4(this.dir, "index.json"), "utf8")) };
+        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile3(join5(this.dir, "index.json"), "utf8")) };
       } catch {
       }
-      for (const name2 of await readdir2(join4(this.dir, "runs")).catch(() => [])) {
+      for (const name2 of await readdir2(join5(this.dir, "runs")).catch(() => [])) {
         if (!name2.endsWith(".json")) continue;
         try {
-          const run = normalizeRun(JSON.parse(await readFile2(join4(this.dir, "runs", name2), "utf8")));
+          const run = normalizeRun(JSON.parse(await readFile3(join5(this.dir, "runs", name2), "utf8")));
           this.runs.set(run.id, run);
         } catch {
         }
@@ -10704,7 +10725,7 @@ var Store = class {
   async save(id) {
     const run = this.runs.get(id);
     if (!run) return;
-    await writeAtomic(join4(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
+    await writeAtomic(join5(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
     this.onChange(id);
   }
   /** Forgets closed runs past the newest `keep`. */
@@ -10712,7 +10733,7 @@ var Store = class {
     const closed = [...this.runs.values()].filter((run) => run.status === "closed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     for (const run of closed.slice(keep)) {
       this.runs.delete(run.id);
-      await unlink(join4(this.dir, "runs", `${run.id}.json`)).catch(() => void 0);
+      await unlink(join5(this.dir, "runs", `${run.id}.json`)).catch(() => void 0);
     }
   }
   // ----- Sessions
@@ -10742,7 +10763,7 @@ var Store = class {
     const next = this.indexQueue.catch(() => void 0).then(async () => {
       change(this.index);
       dropStaleLaunches(this.index);
-      await writeAtomic(join4(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
+      await writeAtomic(join5(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
       this.onChange(null);
     });
     this.indexQueue = next;
@@ -10833,13 +10854,13 @@ var Store = class {
 var newLaunchId = () => `L${Math.floor(Math.random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
 
 // src/worker/transcripts.ts
-import { readFile as readFile3 } from "node:fs/promises";
-import { homedir as homedir3 } from "node:os";
-import { join as join5 } from "node:path";
+import { readFile as readFile4 } from "node:fs/promises";
+import { homedir as homedir4 } from "node:os";
+import { join as join6 } from "node:path";
 function claudeProjectDirs(cwd) {
-  const base = process.env.CLAUDE_CONFIG_DIR || join5(homedir3(), ".claude");
+  const base = process.env.CLAUDE_CONFIG_DIR || join6(homedir4(), ".claude");
   const variants = /* @__PURE__ */ new Set([cwd, cwd.replace(/^\/private\//, "/"), cwd.startsWith("/tmp/") ? `/private${cwd}` : cwd]);
-  return [...variants].map((dir) => join5(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
+  return [...variants].map((dir) => join6(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
 }
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -10851,7 +10872,7 @@ async function claudeTranscript(cwd, sessionId) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile3(join5(dir, `${sessionId}.jsonl`), "utf8");
+      raw = await readFile4(join6(dir, `${sessionId}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -10876,7 +10897,7 @@ async function claudeTurn(cwd, sessionId) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile3(join5(dir, `${sessionId}.jsonl`), "utf8");
+      raw = await readFile4(join6(dir, `${sessionId}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -11145,7 +11166,7 @@ async function reusableMember(leadId, spec) {
   }
   return busy2 ? "busy" : null;
 }
-async function dispatch(ctx, leadId, spec, prompt, lang) {
+async function dispatch(ctx, leadId, spec, prompt, lang, freshKickoff) {
   const existing = await reusableMember(leadId, spec);
   if (store.lead(leadId)?.endedAt) throw new Error("This team session has ended.");
   if (existing === "busy") throw new Error(inLanguage(lang, `${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`, `${spec.name} 正忙于其他工作；请等它完成，或把工作交给别的角色。`, `${spec.name} 正忙於其他工作；請等它完成，或把工作交給別的角色。`));
@@ -11161,17 +11182,19 @@ async function dispatch(ctx, leadId, spec, prompt, lang) {
   const P = promptsFor(lang);
   const title = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === leadId).map((entry) => entry.title));
   const launchId = newLaunchId();
-  const systemPrompt = P.memberSystemPrompt(ctx.team, spec);
+  const startup = freshKickoff ? await workerTeam(ctx.team, lang) : ctx.team;
+  if (freshKickoff && startup !== ctx.team) prompt = freshKickoff();
+  const systemPrompt = P.memberSystemPrompt(startup, spec);
   const wanted = surfaceOf(spec);
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, openCodeAgent: spec.openCodeAgent, surface: wanted, title };
-  const terminalBody = spec.agent === "claude" ? prompt : P.memberStartPrompt(ctx.team, spec, prompt);
+  const terminalBody = spec.agent === "claude" ? prompt : P.memberStartPrompt(startup, spec, prompt);
   await store.addLaunch({ id: launchId, kind: "member", prompt: terminalBody, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   const forTerminal = `[ensemble:${launchId}]
 ${terminalBody}`;
   const forChat = `${P.chatNote(orca().teamBin, orca().teamShim)}
 
-${P.memberStartPrompt(ctx.team, spec, prompt)}`;
+${P.memberStartPrompt(startup, spec, prompt)}`;
   let notes = [];
   let started;
   try {
@@ -11427,7 +11450,7 @@ async function staff(runId) {
     if (staffing.has(lock)) continue;
     staffing.add(lock);
     try {
-      const started = await dispatch(ctx, run.leadAgentId, spec, promptsFor(current.language).teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec, headerFor(spec, current.language)), current.language);
+      const started = await dispatch(ctx, run.leadAgentId, spec, promptsFor(current.language).teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec, headerFor(spec, current.language)), current.language, () => promptsFor(current.language).teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec));
       const staffed = await store.mutate(runId, (latest) => {
         if (latest.status !== "active" || store.lead(latest.leadAgentId)?.endedAt) return latest;
         const reopened = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
@@ -11888,7 +11911,7 @@ async function finishPlanner(terminalId) {
     if (delay) await sleep(delay);
     const turn = await claudeTurn(job.root, orca().agents.get(terminalId)?.sessionId ?? null);
     if (turn.found && !(turn.ended && turn.endedAt >= since)) continue;
-    const parsed = parseTeam(await readFile4(join6(job.root, job.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile5(join7(job.root, job.file), "utf8").catch(() => ""));
     if (!turn.found && !parsed.ok && !workedSince(terminalId, since)) continue;
     await store.setPlanner({ ...job, status: parsed.ok ? "done" : "failed", errors: parsed.ok ? [] : parsed.errors, endedAt: now() });
     if (parsed.ok) {
@@ -12440,7 +12463,7 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       const roster = rosterOf(ctx, run, specs);
       for (const spec of specs) {
         try {
-          const started = await dispatch(ctx, leadId, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec, lang)), lang);
+          const started = await dispatch(ctx, leadId, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec, lang)), lang, () => P.teamKickoffPrompt(run, full, roster, spec));
           run = await store.mutate(run.id, (current) => current.status === "active" && !store.lead(current.leadAgentId)?.endedAt ? upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()) : current);
           if (run.status !== "active" || store.lead(run.leadAgentId)?.endedAt) {
             if (!started.continued) await orca().closeTerminal(started.agentId);
@@ -12845,12 +12868,18 @@ ${page.text}`));
     title: tr("Read the team board", "读取团队黑板", "讀取團隊黑板"),
     description: tr("Read your team run's shared board: the brief the user agreed, the task board, claimed files and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "读取你所在团队运行的共享黑板：用户确认的需求简报、任务板、已认领的文件和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。", "讀取你所在團隊執行的共享黑板：使用者確認的需求簡報、任務看板、已認領的檔案和每個成員的貼文。給出 task 時讀取單個任務的全文：說明、完整結果、計畫和退回意見。"),
     input: object({
-      view: _enum(["focus", "full"]).optional().describe(tr("focus: own work and dependencies, full: all tasks (default).", "focus 仅本人任务及依赖，full 全板（默认）。", "focus 僅本人任務及依賴，full 全板（預設）。")),
+      view: _enum(["focus", "full", "goal"]).optional().describe(tr("goal: full team policy, focus: own work and dependencies, full: all tasks (default).", "goal 团队规则全文，focus 仅本人任务及依赖，full 全板（默认）。", "goal 團隊規則全文，focus 僅本人任務及依賴，full 全板（預設）。")),
       since: number2().int().min(0).optional().describe(tr("Only posts after this number; all posts and the brief when omitted", "只读取这个编号之后的帖子；不填则读取全部帖子和简报", "只讀取這個編號之後的貼文；不填則讀取全部貼文和簡報")),
       task: string2().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板", "任務編號，例如 T1：只顯示這個任務的全文，不顯示黑板"))
     }),
     async execute({ since, task, view }, { agent }) {
       await store.load();
+      if (view === "goal") {
+        const run2 = store.memberRun(agent.id);
+        if (!run2 || run2.mode !== "team" || !memberOf(run2, agent.id)) return fail(notInTeam);
+        const ctx = await leadContext({ id: run2.leadAgentId, workspaceId: run2.workspaceId });
+        return ok(ctx.team.goal);
+      }
       const found = await memberTeamRun(agent.id);
       if (!found) return fail(notInTeam);
       const { run, member } = found;
@@ -13231,8 +13260,8 @@ async function handleShim(request, caller = null) {
   if (request.command.trim().toLowerCase() === "check-team") {
     const given = String(request.input?.file ?? request.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
-    const path = isAbsolute2(given) ? given : join6(request.cwd, given);
-    const parsed2 = parseTeam(await readFile4(path, "utf8").catch(() => ""));
+    const path = isAbsolute2(given) ? given : join7(request.cwd, given);
+    const parsed2 = parseTeam(await readFile5(path, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error2) => `- ${error2}`).join("\n")}` };
   }
@@ -13446,10 +13475,10 @@ async function leadView(deps, lead, options = {}) {
 }
 async function runReportFile(lead, runId) {
   const relative = `.agents/runs/${runId}.team-run.json`;
-  await mkdir2(join7(lead.path, ".agents", "runs"), { recursive: true });
-  const ignore = join7(lead.path, ".agents", ".gitignore");
+  await mkdir2(join8(lead.path, ".agents", "runs"), { recursive: true });
+  const ignore = join8(lead.path, ".agents", ".gitignore");
   if (!existsSync4(ignore)) await writeFile3(ignore, "# Ensemble plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
-  await writeFile3(join7(lead.path, relative), JSON.stringify({ agentTeamRun: runId, note: "Opens the Ensemble run report. The run itself is kept by the plugin." }, null, 2) + "\n");
+  await writeFile3(join8(lead.path, relative), JSON.stringify({ agentTeamRun: runId, note: "Opens the Ensemble run report. The run itself is kept by the plugin." }, null, 2) + "\n");
   return relative;
 }
 var toLanguage = (value, fallback) => isPromptLanguage(value) ? value : fallback;
@@ -13713,7 +13742,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       const plannerAgent = agent?.trim() || settings.plannerAgent.trim() || "claude";
       const plannerModel = model?.trim() || settings.plannerModel.trim() || void 0;
       let file = `${TEAMS_DIR}/${teamFileName(name2 || "team")}`;
-      for (let index = 2; existsSync4(join7(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync4(join8(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file, lang, await adapter.installedAgents());
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file, goal }, model: plannerModel, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -14209,12 +14238,12 @@ ${CLIENT_HELP}`);
 
 // src/worker/client-install.ts
 import { chmodSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join8 } from "node:path";
+import { dirname as dirname2, join as join9 } from "node:path";
 function writeCurrent(home2, info) {
   const file = currentFile(home2);
   mkdirSync2(dirname2(file), { recursive: true, mode: 448 });
   const temporary = `${file}.${info.pid}.tmp`;
-  const record = { socket: info.socket, bin: join8(info.pluginRoot, "bin", CLIENT_BIN), team: join8(info.pluginRoot, "bin", TEAM_BIN), node: info.node, pluginRoot: info.pluginRoot, pid: info.pid, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  const record = { socket: info.socket, bin: join9(info.pluginRoot, "bin", CLIENT_BIN), team: join9(info.pluginRoot, "bin", TEAM_BIN), node: info.node, pluginRoot: info.pluginRoot, pid: info.pid, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
   writeFileSync(temporary, `${JSON.stringify(record, null, 2)}
 `, { mode: 384 });
   renameSync(temporary, file);
@@ -14263,9 +14292,9 @@ function teamScript(fallback) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join8(home2, ".local", "bin");
+  const dir = join9(home2, ".local", "bin");
   mkdirSync2(dir, { recursive: true });
-  const path = join8(dir, CLIENT_BIN);
+  const path = join9(dir, CLIENT_BIN);
   writeFileSync(path, CLIENT_SCRIPT, { mode: 493 });
   chmodSync(path, 493);
   return path;
@@ -14285,9 +14314,9 @@ function mayWriteShim(path) {
   }
 }
 function installAgentTeamCommand(home2, fallback = "") {
-  const dir = join8(home2, ".local", "bin");
+  const dir = join9(home2, ".local", "bin");
   mkdirSync2(dir, { recursive: true });
-  const path = join8(dir, TEAM_BIN);
+  const path = join9(dir, TEAM_BIN);
   if (!mayWriteShim(path)) return null;
   writeFileSync(path, teamScript(fallback), { mode: 493 });
   chmodSync(path, 493);
@@ -14297,9 +14326,9 @@ function installAgentTeamCommand(home2, fallback = "") {
 // src/worker/listen.ts
 import { chmodSync as chmodSync2, existsSync as existsSync5, lstatSync as lstatSync3, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { connect } from "node:net";
-import { homedir as homedir4 } from "node:os";
+import { homedir as homedir5 } from "node:os";
 import { dirname as dirname3, sep } from "node:path";
-function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4()) {
+function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir5()) {
   if (path.startsWith("\\\\")) return null;
   const dir = dirname3(path);
   try {
@@ -14380,8 +14409,8 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3) {
 
 // src/worker/migrate.ts
 import { mkdirSync as mkdirSync4 } from "node:fs";
-import { readdir as readdir3, readFile as readFile5, rename as rename2, stat, writeFile as writeFile4 } from "node:fs/promises";
-import { basename, join as join9 } from "node:path";
+import { readdir as readdir3, readFile as readFile6, rename as rename2, stat, writeFile as writeFile4 } from "node:fs/promises";
+import { basename, join as join10 } from "node:path";
 var SECTIONS = ["leads", "members", "launches", "planners"];
 var ADOPTED = "adopted.json";
 function parse2(text2) {
@@ -14391,7 +14420,7 @@ function parse2(text2) {
     return null;
   }
 }
-var readText = (file) => readFile5(file, "utf8").catch(() => "");
+var readText = (file) => readFile6(file, "utf8").catch(() => "");
 var readJson = async (file) => parse2(await readText(file));
 async function writeAtomic2(file, text2) {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -14400,35 +14429,35 @@ async function writeAtomic2(file, text2) {
 }
 var modified = (file) => stat(file).then((info) => info.mtimeMs, () => 0);
 async function adoptEarlierState(dir, earlier) {
-  mkdirSync4(join9(dir, "runs"), { recursive: true });
-  const adopted = new Set((await readJson(join9(dir, ADOPTED)))?.folders ?? []);
+  mkdirSync4(join10(dir, "runs"), { recursive: true });
+  const adopted = new Set((await readJson(join10(dir, ADOPTED)))?.folders ?? []);
   const found = [];
   for (const folder of earlier) {
     if (folder === dir || adopted.has(basename(folder))) continue;
-    const at = Math.max(await modified(join9(folder, "index.json")), await modified(join9(folder, "runs")));
+    const at = Math.max(await modified(join10(folder, "index.json")), await modified(join10(folder, "runs")));
     if (at) found.push({ folder, at });
   }
   if (!found.length) return [];
   found.sort((a, b) => b.at - a.at);
-  const index = { leads: {}, members: {}, launches: {}, planners: {}, ...await readJson(join9(dir, "index.json")) };
+  const index = { leads: {}, members: {}, launches: {}, planners: {}, ...await readJson(join10(dir, "index.json")) };
   for (const { folder } of found) {
-    const theirs = await readJson(join9(folder, "index.json"));
+    const theirs = await readJson(join10(folder, "index.json"));
     for (const section of SECTIONS) {
       for (const [key2, value] of Object.entries(theirs?.[section] ?? {})) if (!(key2 in (index[section] ??= {}))) index[section][key2] = value;
     }
-    for (const name2 of await readdir3(join9(folder, "runs")).catch(() => [])) {
+    for (const name2 of await readdir3(join10(folder, "runs")).catch(() => [])) {
       if (!name2.endsWith(".json")) continue;
-      const text2 = await readText(join9(folder, "runs", name2));
+      const text2 = await readText(join10(folder, "runs", name2));
       const run = parse2(text2);
       if (!run) continue;
-      const ours = await readJson(join9(dir, "runs", name2));
+      const ours = await readJson(join10(dir, "runs", name2));
       if (ours && (ours.updatedAt ?? "") >= (run.updatedAt ?? "")) continue;
-      await writeAtomic2(join9(dir, "runs", name2), text2);
+      await writeAtomic2(join10(dir, "runs", name2), text2);
     }
     adopted.add(basename(folder));
   }
-  await writeAtomic2(join9(dir, "index.json"), JSON.stringify(index, null, 2) + "\n");
-  await writeAtomic2(join9(dir, ADOPTED), JSON.stringify({ folders: [...adopted].sort() }, null, 2) + "\n");
+  await writeAtomic2(join10(dir, "index.json"), JSON.stringify(index, null, 2) + "\n");
+  await writeAtomic2(join10(dir, ADOPTED), JSON.stringify({ folders: [...adopted].sort() }, null, 2) + "\n");
   return found.map((entry) => entry.folder);
 }
 
@@ -14436,9 +14465,9 @@ async function adoptEarlierState(dir, earlier) {
 var pluginRoot = (() => {
   const here = dirname4(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join10(here, ".."));
+    return realpathSync2(join11(here, ".."));
   } catch {
-    return join10(here, "..");
+    return join11(here, "..");
   }
 })();
 var locale = "en";
@@ -14454,12 +14483,12 @@ async function activate(orca2) {
   const store2 = new Store(dataDir(pluginRoot));
   await store2.load();
   adapter.consumePendingLaunch = (id) => store2.takeLaunch(id);
-  const teamBin = join10(pluginRoot, "bin", TEAM_BIN);
+  const teamBin = join11(pluginRoot, "bin", TEAM_BIN);
   let teamShim = null;
   if (process.platform !== "win32") {
     try {
-      teamShim = installAgentTeamCommand(homedir5(), teamBin);
-      if (!teamShim) orca2.log(`leaving ${join10(homedir5(), ".local", "bin", TEAM_BIN)} alone: it is not the Ensemble plugin's shim, so chats use the full path`);
+      teamShim = installAgentTeamCommand(homedir6(), teamBin);
+      if (!teamShim) orca2.log(`leaving ${join11(homedir6(), ".local", "bin", TEAM_BIN)} alone: it is not the Ensemble plugin's shim, so chats use the full path`);
     } catch (error2) {
       orca2.log(`installing agent-team in ~/.local/bin: ${String(error2)}`);
     }
@@ -14564,7 +14593,7 @@ async function activate(orca2) {
     const lang = languageFromLocale(locale);
     let path;
     try {
-      path = installClientCommand(homedir5());
+      path = installClientCommand(homedir6());
     } catch (error2) {
       return inLanguage(lang, `Could not install the command: ${String(error2)}`, `安装失败：${String(error2)}`, `安裝失敗：${String(error2)}`);
     }
@@ -14572,7 +14601,7 @@ async function activate(orca2) {
     let teamProblem = null;
     if (process.platform !== "win32") {
       try {
-        team = installAgentTeamCommand(homedir5(), join10(pluginRoot, "bin", TEAM_BIN));
+        team = installAgentTeamCommand(homedir6(), join11(pluginRoot, "bin", TEAM_BIN));
         if (!team) teamProblem = inLanguage(lang, "Left the existing ~/.local/bin/agent-team alone (it is not this plugin's shim).", "没有改动已有的 ~/.local/bin/agent-team（它不是本插件的 shim）。", "沒有改動已有的 ~/.local/bin/agent-team（它不是本外掛的 shim）。");
       } catch (error2) {
         teamProblem = inLanguage(lang, `agent-team was not installed: ${String(error2)}.`, `agent-team 未安装：${String(error2)}。`, `agent-team 未安裝：${String(error2)}。`);
@@ -14596,7 +14625,7 @@ async function activate(orca2) {
   const server = serveShim(ownSocket, serve, log);
   const bridges = [...new Set(earlier.map((root) => socketPath(root)))].filter((path) => path !== ownSocket).map((path) => serveShim(path, serve, log, { takeOver: false }));
   try {
-    writeCurrent(homedir5(), { socket: socketPath(pluginRoot), pluginRoot, node: process.execPath, pid: process.pid });
+    writeCurrent(homedir6(), { socket: socketPath(pluginRoot), pluginRoot, node: process.execPath, pid: process.pid });
   } catch {
   }
   const stopSweep = startSweep();
@@ -14632,7 +14661,7 @@ async function activate(orca2) {
     clearInterval(liveness);
     server.close();
     for (const bridge of bridges) bridge.close();
-    removeCurrent(homedir5(), process.pid);
+    removeCurrent(homedir6(), process.pid);
   });
 }
 var deactivateHandlers = [];

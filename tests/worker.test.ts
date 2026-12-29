@@ -130,6 +130,7 @@ const team = (mode: Team["mode"]): Team => {
   const checked = checkTeam({
     version: 1,
     name: "notes",
+    goal: "Keep secrets out of notes.",
     mode,
     lead: { agent: "claude", model: "haiku", surface: "terminal" },
     roles: [
@@ -472,6 +473,10 @@ describe("team mode through agent-team", () => {
     expect(run.posts[0]).toMatchObject({ author: "lead", kind: "brief" });
 
     const writer = fake.launched.find((entry) => entry.prompt.includes('You are "writer"'))!.terminalId;
+    const policy = await shim(writer, "read", { view: "goal" });
+    expect(policy.text).toContain("Keep secrets out of notes.");
+    expect(policy.text).not.toContain("Write the checks");
+    expect(store.get(run.id)!.members.find(m => m.agentId === writer)?.readSeq).toBe(0);
     const preview = await shim(writer, "read", { view: "focus" });
     expect(preview.text).toContain("Write the list");
     expect(preview.text).not.toContain("Write the checks");

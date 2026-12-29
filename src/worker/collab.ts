@@ -1,3 +1,4 @@
+import { workerTeam } from "./worker-goal";
 import { focusBoard, recentBoard } from "../shared/focus";
 // The team on Orca: lead and members are agent CLIs in Orca terminals; they reach the plugin through `agent-team`
 // commands, served here. This module holds the lead's context, starting and messaging members, moving a run along
@@ -285,7 +286,7 @@ async function reusableMember(leadId: string, spec: MemberSpec): Promise<string 
  * Orca's own launch takes the model; where it refuses one for an agent (pi before 1.4.261), the agent is started in a
  * terminal and the launch hook adds the CLI's own model flags, after resolving the model against the agent's list.
  */
-async function dispatch(ctx: LeadContext, leadId: string, spec: MemberSpec, prompt: string, lang: PromptLanguage): Promise<{ agentId: string; title: string; continued: boolean; surface: Surface; note: string | null }> {
+async function dispatch(ctx: LeadContext, leadId: string, spec: MemberSpec, prompt: string, lang: PromptLanguage, freshKickoff?: () => string): Promise<{ agentId: string; title: string; continued: boolean; surface: Surface; note: string | null }> {
   const existing = await reusableMember(leadId, spec);
   if (store.lead(leadId)?.endedAt) throw new Error("This team session has ended.");
   if (existing === "busy") throw new Error(inLanguage(lang, `${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`, `${spec.name} 正忙于其他工作；请等它完成，或把工作交给别的角色。`, `${spec.name} 正忙於其他工作；請等它完成，或把工作交給別的角色。`));
@@ -306,17 +307,21 @@ async function dispatch(ctx: LeadContext, leadId: string, spec: MemberSpec, prom
   // Named after its role; a lead's second member of a role (a retired one's successor) gets a number.
   const title = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === leadId).map((entry) => entry.title));
   const launchId = newLaunchId();
-  const systemPrompt = P.memberSystemPrompt(ctx.team, spec);
+  // Only new team members have both a standing role and a full confirmed
+  // kickoff. Reused sessions above still need the current role in the message.
+  const startup = freshKickoff ? await workerTeam(ctx.team, lang) : ctx.team;
+  if (freshKickoff && startup !== ctx.team) prompt = freshKickoff();
+  const systemPrompt = P.memberSystemPrompt(startup, spec);
   const wanted = surfaceOf(spec);
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, openCodeAgent: spec.openCodeAgent, surface: wanted, title };
-  const terminalBody = spec.agent === "claude" ? prompt : P.memberStartPrompt(ctx.team, spec, prompt);
+  const terminalBody = spec.agent === "claude" ? prompt : P.memberStartPrompt(startup, spec, prompt);
   await store.addLaunch({ id: launchId, kind: "member", prompt: terminalBody, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   // The marker lets the launch hook tie this launch to its terminal; agents without a system prompt get the
   // standing instructions in their first message. A chat has no launch hook: it gets the instructions and a stable
   // command (or the plugin's full path) in its first message, and no marker.
   const forTerminal = `[ensemble:${launchId}]\n${terminalBody}`;
-  const forChat = `${P.chatNote(orca().teamBin, orca().teamShim)}\n\n${P.memberStartPrompt(ctx.team, spec, prompt)}`;
+  const forChat = `${P.chatNote(orca().teamBin, orca().teamShim)}\n\n${P.memberStartPrompt(startup, spec, prompt)}`;
   let notes: string[] = [];
   let started: { terminalId: string; surface: Surface; note: LaunchNote };
   try {
@@ -649,7 +654,7 @@ async function staff(runId: string): Promise<void> {
     if (staffing.has(lock)) continue;
     staffing.add(lock);
     try {
-      const started = await dispatch(ctx, run.leadAgentId, spec, promptsFor(current.language).teamKickoffPrompt(current, current.brief!, rosterOf(ctx, current, [spec]), spec, headerFor(spec, current.language)), current.language);
+      const started = await dispatch(ctx, run.leadAgentId, spec, promptsFor(current.language).teamKickoffPrompt(current, current.brief!, rosterOf(ctx, current, [spec]), spec, headerFor(spec, current.language)), current.language, () => promptsFor(current.language).teamKickoffPrompt(current, current.brief!, rosterOf(ctx, current, [spec]), spec));
       const staffed = await store.mutate(runId, (latest) => {
         if (latest.status !== "active" || store.lead(latest.leadAgentId)?.endedAt) return latest;
         // New work after the lead was told the run finished opens a new round, so the lead hears back again.
@@ -1857,7 +1862,7 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
         const roster = rosterOf(ctx, run, specs);
         for (const spec of specs) {
           try {
-            const started = await dispatch(ctx, leadId, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec, lang)), lang);
+            const started = await dispatch(ctx, leadId, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec, lang)), lang, () => P.teamKickoffPrompt(run, full, roster, spec));
             run = await store.mutate(run.id, (current) => current.status === "active" && !store.lead(current.leadAgentId)?.endedAt
               ? upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now())
               : current);
@@ -2300,12 +2305,18 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
     title: tr("Read the team board", "读取团队黑板", "讀取團隊黑板"),
     description: tr("Read your team run's shared board: the brief the user agreed, the task board, claimed files and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "读取你所在团队运行的共享黑板：用户确认的需求简报、任务板、已认领的文件和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。", "讀取你所在團隊執行的共享黑板：使用者確認的需求簡報、任務看板、已認領的檔案和每個成員的貼文。給出 task 時讀取單個任務的全文：說明、完整結果、計畫和退回意見。"),
     input: z.object({
-      view: z.enum(["focus", "full"]).optional().describe(tr("focus: own work and dependencies, full: all tasks (default).", "focus 仅本人任务及依赖，full 全板（默认）。", "focus 僅本人任務及依賴，full 全板（預設）。")),
+      view: z.enum(["focus", "full", "goal"]).optional().describe(tr("goal: full team policy, focus: own work and dependencies, full: all tasks (default).", "goal 团队规则全文，focus 仅本人任务及依赖，full 全板（默认）。", "goal 團隊規則全文，focus 僅本人任務及依賴，full 全板（預設）。")),
       since: z.number().int().min(0).optional().describe(tr("Only posts after this number; all posts and the brief when omitted", "只读取这个编号之后的帖子；不填则读取全部帖子和简报", "只讀取這個編號之後的貼文；不填則讀取全部貼文和簡報")),
       task: z.string().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板", "任務編號，例如 T1：只顯示這個任務的全文，不顯示黑板")),
     }),
     async execute({ since, task, view }, { agent }) {
       await store.load();
+      if (view === "goal") {
+        const run = store.memberRun(agent.id);
+        if (!run || run.mode !== "team" || !memberOf(run, agent.id)) return fail(notInTeam);
+        const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId });
+        return ok(ctx.team.goal);
+      }
       const found = await memberTeamRun(agent.id);
       if (!found) return fail(notInTeam);
       const { run, member } = found;
