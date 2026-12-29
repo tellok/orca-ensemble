@@ -1,4 +1,4 @@
-import { boardPage, mayTake, taskBoardText, taskDetail, taskLine, taskReady, type Run } from "./collab";
+import { boardPage, mayTake, postLine, taskBoardText, taskDetail, taskLine, taskReady, type Run } from "./collab";
 import { inLanguage, MEMBER_TOOLS, type PromptLanguage } from "./modes";
 
 // A view only. Claims, approvals, dispatch and the authoritative board still use the original Run.
@@ -23,18 +23,24 @@ export function focusBoard(run: Run, role: string, lang: PromptLanguage, agentId
     ...others.map(t => t.id + " " + t.title),
     inLanguage(lang, "Dependencies may be abbreviated. Full task / full board for review or uncertainty",
       "依赖可能有截断。单卡全文 / 复验或有疑问时查全板", "依賴可能有截斷。單卡全文 / 複驗或有疑問時查全板") +
-      ` \x60${read} '{"task":"${primary.id}"}'\x60 / \x60${read}\x60`,
+      ` \`${read} '{"task":"${primary.id}"}'\` / \`${read}\``,
   ].join("\n");
 }
 
 // Preview only. Never mark an unseen post read. Addressed mail and plan verdicts are
 // delivered by withMail, independently of this window. Explicit since retains pagination.
-export function recentBoard(run: Run, lang: PromptLanguage): string {
+export function recentBoard(run: Run, lang: PromptLanguage, role?: string): string {
   const start = run.posts.at(-6)?.seq ?? 0;
   const hint = inLanguage(lang,
     "Recent posts only. Check earlier decisions if relevant or unclear before editing",
     "仅最近帖子。涉及历史决策或有疑问时，动手前回查",
     "僅最近貼文。涉及歷史決策或有疑問時，動手前回查");
   const page = boardPage(run, start, Infinity);
-  return (start ? hint + ` (#1–${start}): ${MEMBER_TOOLS.read} '{"view":"focus","since":0}'\n` : "") + page.text;
+  // Also surface earlier lead decisions mentioning this role's open work, even
+  // when the lead posted them as public notes rather than addressed mail.
+  const ids = new Set(run.tasks.filter(t => t.role && role && mayTake({ role }, t) &&
+    (t.state === "doing" || t.state === "todo")).map(t => t.id));
+  const decisions = run.posts.filter(p => p.seq <= start && p.author === "lead" &&
+    (p.text.match(/T[0-9]+/gi) ?? []).some(id => ids.has(id.toUpperCase())));
+  return decisions.map(p => postLine(p, lang) + "\n").join("") + (start ? hint + ` (#1–${start}): ${MEMBER_TOOLS.read} '{"view":"focus","since":0}'\n` : "") + page.text;
 }

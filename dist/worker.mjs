@@ -1158,7 +1158,53 @@ function confirmsBrief(conversation, after, quote) {
   });
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/util.js
+// src/shared/focus.ts
+function focusBoard(run, role, lang, agentId) {
+  const held = run.tasks.filter((t) => t.state === "doing" && (agentId ? t.owner === agentId : t.role?.toLowerCase() === role.toLowerCase()));
+  const ready = run.tasks.filter((t) => taskReady(run, t) && mayTake({ role }, t));
+  const assigned = ready.filter((t) => t.role !== null);
+  const blocked = run.tasks.filter((t) => t.state === "todo" && t.role !== null && mayTake({ role }, t) && !taskReady(run, t));
+  const primary = held[0] ?? assigned[0] ?? ready[0] ?? blocked[0];
+  if (!primary) return taskBoardText(run, lang);
+  const deps = new Set(primary.deps);
+  const related = run.tasks.filter((t) => deps.has(t.id));
+  if (related.length !== deps.size) return taskBoardText(run, lang);
+  const others = [...held, ...assigned, ...blocked].filter((t) => t !== primary);
+  const read = MEMBER_TOOLS.read;
+  return [
+    inLanguage(
+      lang,
+      "Partial view only. Check latest instructions and locks before work. Read other tasks in full before taking them.",
+      "仅展示局部。先核最新指令和文件锁，接其他任务前读取该卡全文。",
+      "僅展示局部。先核最新指令和檔案鎖，接其他任務前讀取該卡全文。"
+    ),
+    taskDetail(run, primary, lang),
+    ...related.map((t) => taskLine(run, t, lang)),
+    ...others.map((t) => t.id + " " + t.title),
+    inLanguage(
+      lang,
+      "Dependencies may be abbreviated. Full task / full board for review or uncertainty",
+      "依赖可能有截断。单卡全文 / 复验或有疑问时查全板",
+      "依賴可能有截斷。單卡全文 / 複驗或有疑問時查全板"
+    ) + ` \`${read} '{"task":"${primary.id}"}'\` / \`${read}\``
+  ].join("\n");
+}
+function recentBoard(run, lang, role) {
+  const start = run.posts.at(-6)?.seq ?? 0;
+  const hint = inLanguage(
+    lang,
+    "Recent posts only. Check earlier decisions if relevant or unclear before editing",
+    "仅最近帖子。涉及历史决策或有疑问时，动手前回查",
+    "僅最近貼文。涉及歷史決策或有疑問時，動手前回查"
+  );
+  const page = boardPage(run, start, Infinity);
+  const ids = new Set(run.tasks.filter((t) => t.role && role && mayTake({ role }, t) && (t.state === "doing" || t.state === "todo")).map((t) => t.id));
+  const decisions = run.posts.filter((p) => p.seq <= start && p.author === "lead" && (p.text.match(/T[0-9]+/gi) ?? []).some((id) => ids.has(id.toUpperCase())));
+  return decisions.map((p) => postLine(p, lang) + "\n").join("") + (start ? hint + ` (#1–${start}): ${MEMBER_TOOLS.read} '{"view":"focus","since":0}'
+` : "") + page.text;
+}
+
+// node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -2014,7 +2060,7 @@ function constantCatch(value) {
   return fn;
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 var _a;
 var _zodDesc = { value: void 0, enumerable: false };
 var _E = "captureStackTrace" in Error ? Error : null;
@@ -2132,7 +2178,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -2247,7 +2293,7 @@ function formatError(error2, mapper = (issue2) => issue2.message) {
   return fieldErrors;
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -2395,7 +2441,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][0-9a-z]{6,}$/;
 var cuid2 = /^[0-9a-z]+$/;
 var ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
@@ -2453,7 +2499,7 @@ var boolean = /^(?:true|false)$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -2773,7 +2819,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = [], closed = {}) {
     this.content = [];
@@ -2814,14 +2860,14 @@ ${content.join("\n")}
   }
 };
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 6,
   patch: 7
 };
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -4233,7 +4279,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/memoizer.js
+// node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
   constructor() {
     super(`Cannot parse a reference cycle that closes through a transform`);
@@ -4507,7 +4553,7 @@ function isBackEdge(ctx, value) {
   return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/locales/en.js
+// node_modules/zod/v4/locales/en.js
 var error = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -4632,7 +4678,7 @@ function en_default() {
   };
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 var _a2;
 var $ZodRegistry = class {
   constructor() {
@@ -4680,7 +4726,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -5188,7 +5234,7 @@ function _check(fn, params) {
   return ch;
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/to-json-schema.js
+// node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source of sources) {
     for (const key2 of Reflect.ownKeys(source)) {
@@ -5718,7 +5764,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/zod/v4/core/json-schema-processors.js
 var narrowMin = (agg, key2, value) => {
   if (agg[key2] === void 0 || value > agg[key2])
     agg[key2] = value;
@@ -6466,7 +6512,7 @@ function toJSONSchema(input, params) {
   return finalize(ctx, input);
 }
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 var _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key2, make) {
   Object.defineProperty(proto, key2, {
@@ -6511,7 +6557,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0
   Parent: Error
 });
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 var parse = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -6525,7 +6571,7 @@ var safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../../../../../private/tmp/ens-deps/node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
   if (!globalConfig.localeError)
     config(en_default());
@@ -7749,9 +7795,9 @@ var sameRole2 = (a, b) => (a ?? "").toLowerCase() === b.toLowerCase();
 function taskBrief(task) {
   return [task.id + ": " + task.title, task.detail, task.files.length ? `Files: ${task.files.join(", ")}` : "", task.feedback ? `Sent back before: ${task.feedback}` : ""].filter(Boolean).join("\n");
 }
-function boardProtocol(run) {
+function boardProtocol(run, focused) {
   return [
-    `- Run \`${M.read}\` first: it shows the brief, the task board and the posts.`,
+    focused ? `- \`${M.read} '{"view":"focus"}'\` Read current locks, mail and posts first. Follow all pages and check decisions before acting.` : `- Run \`${M.read}\` first: it shows the brief, the task board and the posts.`,
     `- Claim a task with \`${M.task} '{"action":"claim"}'\` (add "id" for a given one) before you start it. A task that waits for others can't be claimed until they are done. Claiming a task claims its files too.`,
     ...run.planApproval ? [`- This run needs plan approval: after claiming a task, submit your plan (action "plan", id, text: what you will change and how you will check it) and end your turn. You are woken when the lead approves it or sends it back; only do the work once it is approved.`] : [],
     `- When a task is finished, mark it done (action "done", id, result: what you changed and how you checked it). Then take the next ready task: tasks for your role first, then tasks for anyone.`,
@@ -7762,6 +7808,7 @@ function boardProtocol(run) {
   ];
 }
 function teamKickoffPrompt(run, brief, roster, role, header = "") {
+  const focused = run.tasks.length > 12 || roster.length > 6;
   const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole2(task.role, role.name)));
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
@@ -7769,15 +7816,15 @@ function teamKickoffPrompt(run, brief, roster, role, header = "") {
     briefText(brief),
     "",
     "## Members in this run",
-    ...rosterLines(roster),
+    ...focused ? [roster.map((r) => r.name).join(", ")] : rosterLines(roster),
     `You are "${role.name}".${header ? ` ${header}` : ""}`,
     "",
     "## The task board",
-    taskBoardText(run),
+    focused ? focusBoard(run, role.name, "en") : taskBoardText(run),
     mine.length ? `Ready for you now: ${mine.map((task) => task.id).join(", ")}.` : "No task is ready for you yet; read the board, help where asked, and you are woken when one opens up.",
     "",
     "## How the team works",
-    ...boardProtocol(run)
+    ...boardProtocol(run, focused)
   ].join("\n");
 }
 function assignmentPrompt(run, task, header = "") {
@@ -8152,9 +8199,9 @@ var sameRole3 = (a, b) => (a ?? "").toLowerCase() === b.toLowerCase();
 function taskBrief2(task) {
   return [`${task.id}：${task.title}`, task.detail, task.files.length ? `文件：${task.files.join(", ")}` : "", task.feedback ? `之前被打回的原因：${task.feedback}` : ""].filter(Boolean).join("\n");
 }
-function boardProtocol2(run) {
+function boardProtocol2(run, focused) {
   return [
-    `- 先运行 \`${M2.read}\`：它会显示需求简报、任务板和帖子。`,
+    focused ? `- \`${M2.read} '{"view":"focus"}'\` 先核当前文件锁、邮件和帖子。按分页读完，核实决策后行动。` : `- 先运行 \`${M2.read}\`：它会显示需求简报、任务板和帖子。`,
     `- 开始一项任务之前，先用 \`${M2.task} '{"action":"claim"}'\` 认领它（要认领指定的任务就加上 "id"）。等待其他任务的任务，要等那些任务完成后才能认领。认领任务时也会一并认领它的文件。`,
     ...run.planApproval ? [`- 这次运行需要计划审批：认领任务后，提交你的计划（action "plan"、id、text：你要改什么、如何检查），然后结束你的回合。协调器批准或打回计划时你会被唤醒；计划获批后才开始做。`] : [],
     `- 任务完成后，把它标记为完成（action "done"、id、result：你改了什么、如何检查的）。然后接下一个就绪任务：先接给你角色的任务，再接任何人都可以做的任务。`,
@@ -8165,6 +8212,7 @@ function boardProtocol2(run) {
   ];
 }
 function teamKickoffPrompt2(run, brief, roster, role, header = "") {
+  const focused = run.tasks.length > 12 || roster.length > 6;
   const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole3(task.role, role.name)));
   return [
     `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id} 已开始（第 ${run.round}/${run.rounds} 轮）。用户和协调器已商定这份需求简报：`,
@@ -8172,15 +8220,15 @@ function teamKickoffPrompt2(run, brief, roster, role, header = "") {
     briefText(brief, "zh"),
     "",
     "## 本次运行的成员",
-    ...rosterLines2(roster),
+    ...focused ? [roster.map((r) => r.name).join(", ")] : rosterLines2(roster),
     `你是「${role.name}」。${header}`,
     "",
     "## 任务板",
-    taskBoardText(run, "zh"),
+    focused ? focusBoard(run, role.name, "zh") : taskBoardText(run, "zh"),
     mine.length ? `现在可以由你做的就绪任务：${mine.map((task) => task.id).join(", ")}。` : "目前还没有给你的就绪任务；阅读黑板，在别人需要时提供帮助，有任务开放给你时你会被唤醒。",
     "",
     "## 团队如何协作",
-    ...boardProtocol2(run),
+    ...boardProtocol2(run, focused),
     "- 用简体中文回复，帖子、计划和任务结果也用简体中文写；代码、文件名和命令参数保持原样。"
   ].join("\n");
 }
@@ -8558,9 +8606,9 @@ var sameRole4 = (a, b) => (a ?? "").toLowerCase() === b.toLowerCase();
 function taskBrief3(task) {
   return [`${task.id}：${task.title}`, task.detail, task.files.length ? `檔案：${task.files.join(", ")}` : "", task.feedback ? `先前被退回的原因：${task.feedback}` : ""].filter(Boolean).join("\n");
 }
-function boardProtocol3(run) {
+function boardProtocol3(run, focused) {
   return [
-    `- 先執行 \`${M3.read}\`：它會顯示需求簡報、任務看板和貼文。`,
+    focused ? `- \`${M3.read} '{"view":"focus"}'\` 先核目前檔案鎖、郵件和貼文。按分頁讀完，核實決策後行動。` : `- 先執行 \`${M3.read}\`：它會顯示需求簡報、任務看板和貼文。`,
     `- 開始一項任務之前，先用 \`${M3.task} '{"action":"claim"}'\` 認領它（要認領指定的任務就加上 "id"）。等待其他任務的任務，要等那些任務完成後才能認領。認領任務時也會一併認領它的檔案。`,
     ...run.planApproval ? [`- 這次執行需要計畫審核：認領任務後，提交你的計畫（action "plan"、id、text：你要改什麼、如何檢查），然後結束你的回合。協調者核准或退回計畫時你會被喚醒；計畫核准後才開始做。`] : [],
     `- 任務完成後，把它標記為完成（action "done"、id、result：你改了什麼、如何檢查的）。然後接下一個就緒任務：先接指派給你角色的任務，再接任何人都可以做的任務。`,
@@ -8571,6 +8619,7 @@ function boardProtocol3(run) {
   ];
 }
 function teamKickoffPrompt3(run, brief, roster, role, header = "") {
+  const focused = run.tasks.length > 12 || roster.length > 6;
   const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole4(task.role, role.name)));
   return [
     `${PLUGIN_MESSAGE_PREFIX} 團隊執行 ${run.id} 已開始（第 ${run.round}/${run.rounds} 輪）。使用者和協調者已議定這份需求簡報：`,
@@ -8578,15 +8627,15 @@ function teamKickoffPrompt3(run, brief, roster, role, header = "") {
     briefText(brief, "zh-Hant"),
     "",
     "## 這次執行的成員",
-    ...rosterLines3(roster),
+    ...focused ? [roster.map((r) => r.name).join(", ")] : rosterLines3(roster),
     `你是「${role.name}」。${header}`,
     "",
     "## 任務看板",
-    taskBoardText(run, "zh-Hant"),
+    focused ? focusBoard(run, role.name, "zh-Hant") : taskBoardText(run, "zh-Hant"),
     mine.length ? `現在可以由你做的就緒任務：${mine.map((task) => task.id).join(", ")}。` : "目前還沒有給你的就緒任務；閱讀黑板，在別人需要時提供協助，有任務開放給你時你會被喚醒。",
     "",
     "## 團隊如何協作",
-    ...boardProtocol3(run),
+    ...boardProtocol3(run, focused),
     "- 用繁體中文回覆，貼文、計畫和任務結果也用繁體中文撰寫；程式碼、檔名和指令參數維持原樣。"
   ].join("\n");
 }
@@ -12731,10 +12780,11 @@ ${page.text}`));
     title: tr("Read the team board", "读取团队黑板", "讀取團隊黑板"),
     description: tr("Read your team run's shared board: the brief the user agreed, the task board, claimed files and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "读取你所在团队运行的共享黑板：用户确认的需求简报、任务板、已认领的文件和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。", "讀取你所在團隊執行的共享黑板：使用者確認的需求簡報、任務看板、已認領的檔案和每個成員的貼文。給出 task 時讀取單個任務的全文：說明、完整結果、計畫和退回意見。"),
     input: object({
+      view: _enum(["focus", "full"]).optional().describe(tr("focus: own work and dependencies, full: all tasks (default).", "focus 仅本人任务及依赖，full 全板（默认）。", "focus 僅本人任務及依賴，full 全板（預設）。")),
       since: number2().int().min(0).optional().describe(tr("Only posts after this number; all posts and the brief when omitted", "只读取这个编号之后的帖子；不填则读取全部帖子和简报", "只讀取這個編號之後的貼文；不填則讀取全部貼文和簡報")),
       task: string2().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板", "任務編號，例如 T1：只顯示這個任務的全文，不顯示黑板"))
     }),
-    async execute({ since, task }, { agent }) {
+    async execute({ since, task, view }, { agent }) {
       await store.load();
       const found = await memberTeamRun(agent.id);
       if (!found) return fail(notInTeam);
@@ -12743,16 +12793,17 @@ ${page.text}`));
       const claims = run.claims.length ? `
 
 ${tr("Claimed paths", "已认领的路径", "已認領的路徑")}: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.role})`).join(", ")}` : "";
-      const page = boardPage(run, since ?? 0, BOARD_LIMIT);
+      const focused = view === "focus" && run.mode === "team";
+      const page = focused && since === void 0 ? null : boardPage(run, since ?? 0, BOARD_LIMIT);
       const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2)).map((task2) => task2.id);
-      await store.mutate(run.id, (current) => markInbox(updateMember(current, agent.id, { readSeq: Math.max(memberOf(current, agent.id)?.readSeq ?? 0, page.lastSeq) }, now()), agent.id, page.lastSeq, now()));
+      if (page) await store.mutate(run.id, (current) => markInbox(updateMember(current, agent.id, { readSeq: Math.max(memberOf(current, agent.id)?.readSeq ?? 0, page.lastSeq) }, now()), agent.id, page.lastSeq, now()));
       return withMail(run.id, agent.id, ok([
         tr(`Team run ${run.id}, round ${run.round} of ${run.rounds}. You are ${key(member.title) === key(member.role) ? `the ${member.role} member` : memberName(member)}.`, `团队运行 ${run.id}，第 ${run.round}/${run.rounds} 轮。你是${key(member.title) === key(member.role) ? ` ${member.role} 角色的成员` : ` ${memberName(member, true)}`}。`, `團隊執行 ${run.id}，第 ${run.round}/${run.rounds} 輪。你是${key(member.title) === key(member.role) ? ` ${member.role} 角色的成員` : ` ${memberName(member, true)}`}。`) + (member.retired ? tr(" You were replaced in this run: take no more tasks.", "你在这次运行中已被替换：不要再领取任务。", "你在這次執行中已被替換：不要再認領任務。") : ""),
         "",
-        taskBoardText(run, lang, memberReadsOne),
+        focused ? focusBoard(run, member.role, lang, agent.id) : taskBoardText(run, lang, memberReadsOne),
         ready.length ? tr(`Ready for you: ${ready.join(", ")}.`, `你可以领取：${ready.join(", ")}。`, `你可以認領：${ready.join(", ")}。`) : tr("No task is ready for you.", "现在没有你可以领取的任务。", "現在沒有你可以認領的任務。"),
         "",
-        page.text + claims
+        (page?.text ?? recentBoard(run, lang, member.role)) + claims
       ].join("\n")));
     }
   });

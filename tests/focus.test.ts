@@ -41,9 +41,10 @@ it("prioritizes ownership and preserves blocked work and a path to full history"
   expect(focusBoard(r, "ui", "en")).toContain("T1");
   Object.assign(r.tasks[2], { state: "doing", owner: "a", detail: "held work" });
   expect(focusBoard(r, "ui", "en", "a")).toContain("held work");
-  for (let i = 0; i < 8; i++) r = addPost(r, { agentId: "lead", author: "lead", kind: "note", text: "note" + i, to: [], files: [] }, now).run;
+  for (let i = 0; i < 8; i++) r = addPost(r, { agentId: "lead", author: "lead", kind: "note", text: i === 1 ? "T2 hold" : "note" + i, to: [], files: [] }, now).run;
   const before = JSON.stringify(r);
-  const preview = recentBoard(r, "en");
+  const preview = recentBoard(r, "en", "ui");
+  expect(preview).toContain("T2 hold");
   expect(preview).toContain("note7");
   expect(preview).not.toContain("note0");
   expect(preview).toContain('"since":0');

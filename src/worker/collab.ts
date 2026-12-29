@@ -2268,7 +2268,7 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
         focused ? focusBoard(run, member.role, lang, agent.id) : taskBoardText(run, lang, memberReadsOne),
         ready.length ? tr(`Ready for you: ${ready.join(", ")}.`, `你可以领取：${ready.join(", ")}。`, `你可以認領：${ready.join(", ")}。`) : tr("No task is ready for you.", "现在没有你可以领取的任务。", "現在沒有你可以認領的任務。"),
         "",
-        (page?.text ?? recentBoard(run, lang)) + claims,
+        (page?.text ?? recentBoard(run, lang, member.role)) + claims,
       ].join("\n")));
     },
   });

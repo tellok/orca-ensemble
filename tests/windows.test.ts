@@ -418,6 +418,8 @@ describe("the launch hook on Windows", () => {
     store = new Store(join(root, ".data"));
     await store.load();
   });
+  // takeLaunch queues an asynchronous index write. Drain it before removing the fixture.
+  afterEach(async () => { await store.updateIndex(() => {}); });
   const deps = (): HookDeps => ({ orca: worker, store, pluginRoot: "C:\\plugins\\ensemble", socket: "\\\\.\\pipe\\orca-ensemble-x", nodeBin: "C:\\Orca\\Orca.exe", platform: "win32", settings: async () => ({ directive: true, defaultTeam: "", language: "auto" }), locale: () => "en" });
 
   it("puts agent-team first on PATH with Windows' separator", async () => {
