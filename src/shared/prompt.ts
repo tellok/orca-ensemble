@@ -1,3 +1,4 @@
+import { focusBoard } from "./focus";
 // What the plugin tells agents, in English (see prompt-zh.ts for Chinese). The lead and members reach the team through
 // the `agent-team` command the plugin puts on their PATH: `agent-team <command> '<json>'`, or the JSON on stdin.
 import { briefText, inboxText, runFinished, stalledHandoffs, stalledTasks, taskBoardText, taskReady, TO_ALL, type BoardPost, type BoardTask, type Brief, type Handoff, type Run, type RunMember } from "./collab";
@@ -215,9 +216,9 @@ function taskBrief(task: BoardTask): string {
   return [task.id + ": " + task.title, task.detail, task.files.length ? `Files: ${task.files.join(", ")}` : "", task.feedback ? `Sent back before: ${task.feedback}` : ""].filter(Boolean).join("\n");
 }
 
-function boardProtocol(run: Run): string[] {
+function boardProtocol(run: Run, focused: boolean): string[] {
   return [
-    `- Run \`${M.read}\` first: it shows the brief, the task board and the posts.`,
+    focused ? `- \`${M.read} '{"view":"focus"}'\` Read current locks, mail and posts first. Follow all pages and check decisions before acting.` : `- Run \`${M.read}\` first: it shows the brief, the task board and the posts.`,
     `- Claim a task with \`${M.task} '{"action":"claim"}'\` (add "id" for a given one) before you start it. A task that waits for others can't be claimed until they are done. Claiming a task claims its files too.`,
     ...(run.planApproval
       ? [`- This run needs plan approval: after claiming a task, submit your plan (action "plan", id, text: what you will change and how you will check it) and end your turn. You are woken when the lead approves it or sends it back; only do the work once it is approved.`]
@@ -232,6 +233,7 @@ function boardProtocol(run: Run): string[] {
 
 /** The first message to a member of a team run: the agreed brief, its tasks and how the team works. */
 export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleNote[], role: RoleNote, header = ""): string {
+  const focused = run.tasks.length > 12 || roster.length > 6;
   const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole(task.role, role.name)));
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
@@ -239,15 +241,15 @@ export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleN
     briefText(brief),
     "",
     "## Members in this run",
-    ...rosterLines(roster),
+    ...(focused ? [roster.map(r => r.name).join(", ")] : rosterLines(roster)),
     `You are "${role.name}".${header ? ` ${header}` : ""}`,
     "",
     "## The task board",
-    taskBoardText(run),
+    focused ? focusBoard(run, role.name, "en") : taskBoardText(run),
     mine.length ? `Ready for you now: ${mine.map((task) => task.id).join(", ")}.` : "No task is ready for you yet; read the board, help where asked, and you are woken when one opens up.",
     "",
     "## How the team works",
-    ...boardProtocol(run),
+    ...boardProtocol(run, focused),
   ].join("\n");
 }
 

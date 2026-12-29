@@ -1,3 +1,4 @@
+import { focusBoard } from "./focus";
 // What the plugin tells agents, in Simplified Chinese: the twin of prompt.ts, with the same exports and signatures. Keep
 // the two files in step: a rule added to one belongs in the other. Commands, JSON field names and values, ids and the
 // message prefix stay as they are; everything else is Chinese, and the agents are told to reply in Chinese.
@@ -229,9 +230,9 @@ function taskBrief(task: BoardTask): string {
   return [`${task.id}：${task.title}`, task.detail, task.files.length ? `文件：${task.files.join(", ")}` : "", task.feedback ? `之前被打回的原因：${task.feedback}` : ""].filter(Boolean).join("\n");
 }
 
-function boardProtocol(run: Run): string[] {
+function boardProtocol(run: Run, focused: boolean): string[] {
   return [
-    `- 先运行 \`${M.read}\`：它会显示需求简报、任务板和帖子。`,
+    focused ? `- \`${M.read} '{"view":"focus"}'\` 先核当前文件锁、邮件和帖子。按分页读完，核实决策后行动。` : `- 先运行 \`${M.read}\`：它会显示需求简报、任务板和帖子。`,
     `- 开始一项任务之前，先用 \`${M.task} '{"action":"claim"}'\` 认领它（要认领指定的任务就加上 "id"）。等待其他任务的任务，要等那些任务完成后才能认领。认领任务时也会一并认领它的文件。`,
     ...(run.planApproval
       ? [`- 这次运行需要计划审批：认领任务后，提交你的计划（action "plan"、id、text：你要改什么、如何检查），然后结束你的回合。协调器批准或打回计划时你会被唤醒；计划获批后才开始做。`]
@@ -246,6 +247,7 @@ function boardProtocol(run: Run): string[] {
 
 /** The first message to a member of a team run: the agreed brief, its tasks and how the team works. */
 export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleNote[], role: RoleNote, header = ""): string {
+  const focused = run.tasks.length > 12 || roster.length > 6;
   const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole(task.role, role.name)));
   return [
     `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id} 已开始（第 ${run.round}/${run.rounds} 轮）。用户和协调器已商定这份需求简报：`,
@@ -253,15 +255,15 @@ export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleN
     briefText(brief, "zh"),
     "",
     "## 本次运行的成员",
-    ...rosterLines(roster),
+    ...(focused ? [roster.map(r => r.name).join(", ")] : rosterLines(roster)),
     `你是「${role.name}」。${header}`,
     "",
     "## 任务板",
-    taskBoardText(run, "zh"),
+    focused ? focusBoard(run, role.name, "zh") : taskBoardText(run, "zh"),
     mine.length ? `现在可以由你做的就绪任务：${mine.map((task) => task.id).join(", ")}。` : "目前还没有给你的就绪任务；阅读黑板，在别人需要时提供帮助，有任务开放给你时你会被唤醒。",
     "",
     "## 团队如何协作",
-    ...boardProtocol(run),
+    ...boardProtocol(run, focused),
     "- 用简体中文回复，帖子、计划和任务结果也用简体中文写；代码、文件名和命令参数保持原样。",
   ].join("\n");
 }

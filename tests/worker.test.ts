@@ -472,6 +472,13 @@ describe("team mode through agent-team", () => {
     expect(run.posts[0]).toMatchObject({ author: "lead", kind: "brief" });
 
     const writer = fake.launched.find((entry) => entry.prompt.includes('You are "writer"'))!.terminalId;
+    const preview = await shim(writer, "read", { view: "focus" });
+    expect(preview.text).toContain("Write the list");
+    expect(preview.text).not.toContain("Write the checks");
+    expect(store.get(run.id)!.members.find(m => m.agentId === writer)?.readSeq).toBe(0);
+    expect((await shim(writer, "read", { view: "focus", task: "T2" })).text).toContain("Write the checks");
+    expect((await shim(writer, "read", { since: 0 })).text).toContain("Write the checks");
+    expect(store.get(run.id)!.members.find(m => m.agentId === writer)?.readSeq).toBeGreaterThan(0);
     const claimed = await shim(writer, "task", { action: "claim" });
     expect(claimed.text).toContain("T1 is yours");
     expect((await shim(writer, "task", { action: "done", id: "T1", result: "wrote three lines" })).text).toContain("T1 is done");
