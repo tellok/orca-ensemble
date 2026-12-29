@@ -4,7 +4,7 @@ import { focusBoard, recentBoard } from "../shared/focus";
 // (staffing, handing out tasks, review rounds, notices), and the commands themselves.
 import * as z from "zod";
 import {
-  addBatch, addHandoff, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
+  reserveContinuation, continuationNotice, openTasks, addBatch, addHandoff, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
   DEFAULT_TEAM_ROUNDS, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markHandoffDelivered, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
   MAX_ROUNDS, MEMBER_POST_KINDS, memberName, memberOf, memberTitle, nextStep, owedHandoffs, pathsOverlap, pendingPlans, rejectTask, releaseClaims, releaseTask,
   retireMember, retireRole, resolveHandoff, reviewPlan, returnToLead, roundComplete, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, summarizeSwarm, taskBoardText, taskDetail, taskOf,
@@ -671,7 +671,19 @@ async function staff(runId: string): Promise<void> {
   }
 }
 
+export async function setContinuation(lead: string, id: string, enabled: boolean): Promise<boolean> {
+  const ctx = store.lead(lead);
+  const run = store.leadRun(lead, true);
+  if (!ctx || ctx.endedAt || !run || run.id !== id || run.mode !== "team" || run.workspaceId !== ctx.workspaceId) return false;
+  const updated = await store.mutate(id, current => current.status !== "active" || !!current.continuation === enabled
+    ? current : { ...current, continuation: enabled ? {} : undefined });
+  if (updated.status !== "active") return false;
+  if (enabled) await advance(id);
+  return true;
+}
+
 type Action =
+  | { kind: "continue"; prior: Run; reserved: Run }
   | { kind: "dispatch"; run: Run; assignments: { taskId: string; agentId: string }[] }
   | { kind: "verdicts"; run: Run; owners: { agentId: string; taskIds: string[]; dispatchedAt: string }[] }
   | { kind: "plans"; taskIds: string[] }
@@ -757,6 +769,13 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
       for (const entry of attention) next = updateMember(next, entry.agentId, { attentionTold: entry.told }, now());
       return next;
     }
+    if (current.continuation && !isStaffing(runId) && store.leadRun(current.leadAgentId, true)?.id === runId) {
+      const reserved = reserveContinuation(current, Date.now());
+      if (reserved) {
+        action = { kind: "continue", prior: current, reserved };
+        return reserved;
+      }
+    }
     if (step.kind === "notify-lead") {
       action = { kind: "notify", round: current.round, previous: current.notifiedRound };
       return { ...current, notifiedRound: current.round };
@@ -765,6 +784,27 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   }).catch(() => undefined);
   const taken = action as Action | null;
   if (!taken) return;
+  if (taken.kind === "continue") {
+    const { prior, reserved } = taken;
+    const id = prior.leadAgentId;
+    const ctx = store.lead(id);
+    if (!orca().stateOf(id)) await refreshAgents(prior.workspaceId).catch(() => undefined);
+    const live = store.get(runId);
+    const ready = !!ctx && !ctx.endedAt && (!ctx.brief || !!ctx.brief.confirmedBy);
+    const attempt = ready && orca().isIdle(id) && !isStaffing(runId) && live?.status === "active"
+      && live.continuation === reserved.continuation && roundComplete(live) && !pendingPlans(live).length
+      && !undeliveredVerdicts(live).length && openTasks(live).length > 0;
+    const sent = attempt && await orca().send(id, continuationNotice(live)).catch(() => false);
+    if (sent) {
+      await store.log(runId, [{ component: "tasks", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: "replan", note: String(openTasks(live).length) }]);
+    } else {
+      await store.mutate(runId, current => current.continuation !== reserved.continuation ? current : {
+        ...current, notifiedRound: prior.notifiedRound,
+        continuation: attempt ? { ...prior.continuation, at: Date.now(), failures: (prior.continuation?.failures ?? 0) + 1 } : prior.continuation,
+      });
+    }
+    return;
+  }
   if (taken.kind === "dispatch") {
     const ctx = await leadContext({ id: taken.run.leadAgentId, workspaceId: taken.run.workspaceId }).catch(() => null);
     for (const { taskId, agentId } of taken.assignments) {
@@ -1795,7 +1835,7 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
       const autoApproved = pending.confirmedBy === "auto";
       const full: Brief = { ...pending.brief, userConfirmation: autoApproved ? "" : userConfirmation.trim(), ...(autoApproved ? { autoApproved: true } : {}) };
       if (store.lead(leadId)?.endedAt) return fail(tr("This team session has ended.", "这个团队会话已结束。", "這個團隊工作階段已結束。"));
-      let run = await store.create(createRun({ id: store.newId(), leadAgentId: leadId, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, language: lang, now: now() }));
+      let run = await store.create({ ...createRun({ id: store.newId(), leadAgentId: leadId, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, language: lang, now: now() }), continuation: {} });
       await store.setPendingBrief(leadId, null);
       const plan = tasks.length ? tasks : specs.map((spec) => ({
         title: tr(`${spec.name}: its part of the brief`, `${spec.name}：简报中属于它的部分`, `${spec.name}：簡報中屬於它的部分`),
@@ -2145,7 +2185,12 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
       const run = store.get(first.id)!;
       const final = finished(run);
       const { text, readSeq } = resultsText(run);
-      await store.mutate(run.id, (current) => ({ ...markCollected(current, now(), readSeq), notifiedRound: final ? Math.max(current.notifiedRound, current.round) : current.notifiedRound }));
+      const idleBoard = run.mode === "team" && !!run.continuation && roundComplete(run) && openTasks(run).length > 0 && !pendingPlans(run).length && !unstaffedRoles(run).length;
+      await store.mutate(run.id, (current) => {
+        // A lead already reading the idle board receives the instruction inline.
+        const base = idleBoard && current === run ? reserveContinuation(current, Date.now()) ?? current : current;
+        return { ...markCollected(base, now(), readSeq), notifiedRound: final ? Math.max(base.notifiedRound, base.round) : base.notifiedRound };
+      });
       const endTurn = tr("End your turn now; the plugin messages you when the run needs you.", "现在结束你的回合；运行需要你时插件会给你发消息。", "現在結束你的回合；執行需要你時外掛會給你發訊息。");
       const stalled = promptsFor(lang).stalledLine(run);
       // No member at work, and a role with work could not be started: that, not "still working", is why nothing moves.
@@ -2168,7 +2213,9 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
                 )
               : run.mode === "swarm" && stalled
                 ? tr(`The swarm run is not finished. ${stalled} ${endTurn}`, `蜂群运行尚未结束。${stalled}${endTurn}`, `蜂群執行尚未結束。${stalled}${endTurn}`)
-                : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`, `成員還在工作。${endTurn}`);
+                : idleBoard
+                  ? continuationNotice(run)
+                  : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`, `成員還在工作。${endTurn}`);
       return leadMail(agent.id, ok(`${head}\n\n${text}`, { runId: run.id, final, members: run.members.map(({ role, title, state }) => ({ role, title, state })) }));
     },
   });

@@ -13,6 +13,7 @@ export const CLIENT_BIN = "orca-ensemble";
 
 /** What the client handler needs: the panel API, the lead's last words, and a way to type into its terminal. */
 export interface ClientDeps {
+  setContinuation?(lead: string, run: string, enabled: boolean): Promise<boolean>;
   api: Api;
   lastReply(terminalId: string): Promise<string | null>;
   send(terminalId: string, text: string): Promise<boolean>;
@@ -82,6 +83,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
                                                  a brief waits for confirmation, or it needs a permission
+  ${CLIENT_BIN} progress <lead> <run> on|off    Enable or disable bounded idle replanning for a team run
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|swarm|none>   Switch the session's mode (until auto has chosen)
@@ -404,6 +406,12 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       return waitFor(found.terminalId, seconds);
     }
 
+    case "progress": {
+      const [id, run, mode] = words;
+      if (!id || !run || words.length !== 3 || (mode !== "on" && mode !== "off")) return fail("Use progress <full lead id> <run> on|off");
+      if (!await deps.setContinuation?.(id, run, mode === "on")) return fail("No matching active team run.");
+      return ok([run + " continuation " + mode], { run, mode });
+    }
     case "say": {
       const [given, ...rest] = words;
       const message = rest.join(" ").trim();

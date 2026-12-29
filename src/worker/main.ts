@@ -14,7 +14,7 @@ import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
 import { CLIENT_BIN, handleClient } from "./client";
 import { installAgentTeamCommand, installClientCommand, removeCurrent, writeCurrent } from "./client-install";
-import { endLead, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, reapGonePlanners, startSweep } from "./collab";
+import { setContinuation, endLead, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, reapGonePlanners, startSweep } from "./collab";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { adoptEarlierState } from "./migrate";
@@ -202,7 +202,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   // ----- The agents' `agent-team` command
   const serve = (request: ShimRequest, caller: Caller | null) => {
     // `orca-ensemble`, from any shell: the panel's actions, for other agents and people.
-    if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { setContinuation, api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };

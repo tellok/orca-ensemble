@@ -206,6 +206,8 @@ export interface Run {
   leadReadSeq: number;
   /** The round the lead was last told about; 0 when never. */
   notifiedRound: number;
+  /** Missing on legacy runs. Only original outstanding cards can earn a further wake. */
+  continuation?: { remaining?: string[]; at?: number; failures?: number };
   /** When the lead last collected results with agent-team wait; "" when never. */
   leadCollectedAt: string;
   /** The run's data flow, newest last (see flow.ts). */
@@ -409,7 +411,7 @@ export function runFinished(run: Run): boolean {
   if (!roundComplete(run)) return false;
   if (run.mode === "delegation") return true;
   if (run.mode === "swarm") return !openTasks(run).length && !openHandoffs(run).length && !undeliveredHandoffs(run).length;
-  return run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length;
+  return (!run.continuation || !openTasks(run).length) && run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length;
 }
 
 export function workingMembers(run: Run): RunMember[] {
@@ -1273,4 +1275,29 @@ export function timelineEnd(entries: readonly unknown[]): number {
     const seq = typeof value.seqEnd === "number" ? value.seqEnd : typeof value.seqStart === "number" ? value.seqStart : 0;
     return Math.max(end, seq);
   }, 0);
+}
+
+// Called only after the ordinary scheduler has exhausted dispatch, approvals and mail.
+// Persist the decreasing set before delivery. New helper cards, edits, reopened
+// cards and round changes cannot manufacture an unbounded sequence of wakes.
+export function reserveContinuation(run: Run, at: number): Run | null {
+  const prior = run.continuation;
+  if (!prior || run.mode !== "team" || run.status !== "active" || !roundComplete(run)) return null;
+  if (pendingPlans(run).length || undeliveredVerdicts(run).length || !openTasks(run).length) return null;
+  const step = nextStep(run);
+  if (step.kind !== "none" && step.kind !== "notify-lead") return null;
+  if ((prior.failures ?? 0) >= 2 || (prior.at !== undefined && at - prior.at < 60000)) return null;
+  const done = new Set(run.tasks.filter(t => t.state === "done").map(t => t.id));
+  const remaining = prior.remaining?.filter(id => !done.has(id)) ?? openTasks(run).map(t => t.id);
+  if (prior.remaining && remaining.length >= prior.remaining.length) return null;
+  return { ...run, continuation: { remaining, at }, notifiedRound: step.kind === "notify-lead" ? run.round : run.notifiedRound };
+}
+
+export function continuationNotice(run: Run): string {
+  const tasks = openTasks(run);
+  const ids = tasks.slice(0, 24).map(t => t.id).join(",") + (tasks.length > 24 ? "…" : "");
+  return PLUGIN_MESSAGE_PREFIX + " " + run.id + " · " + tasks.length + " [" + ids + "] " + say(run,
+    "Idle with unfinished work. Check relevant results and dependencies only. Continue authorized independent work now, including local alternatives for blockers. Respect stops, locks, retry limits, permissions and independent acceptance. If all blocked, report each blocker and minimum unblock condition once. No polling or duplicate tasks.",
+    "空闲但未完成。按需核对相关结果和依赖，立即续派已授权的独立工作，优先解决本地可处理的阻塞。遵守停工指令、锁、重试上限、权限和独立验收。若全受阻，逐项说明最小解阻条件后等待，勿轮询、重复建卡或重复验证。",
+    "閒置但未完成。按需核對相關結果和依賴，立即續派已授權的獨立工作，優先解決本機可處理的阻塞。遵守停工指令、鎖、重試上限、權限和獨立驗收。若全受阻，逐項說明最小解阻條件後等待，勿輪詢或重複建卡。");
 }

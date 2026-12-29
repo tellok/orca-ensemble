@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addPost, addTasks, assignTasks, claimTask, completeTask, createRun, dispatchPlan, finishMember, inboxOf, inboxText, leadInbox, markInbox,
+  reserveContinuation, addPost, addTasks, assignTasks, claimTask, completeTask, createRun, dispatchPlan, finishMember, inboxOf, inboxText, leadInbox, markInbox,
   markPlansNotified, MAX_DISPATCHES, mayTake, nextStep, normalizeRun, pendingPlans, rejectTask, releaseTask, retireRole, reviewPlan, runFinished, startRound,
   submitPlan, taskBoardText, taskOf, taskReady, unstaffedRoles, updateMember, updateTasks, upsertMember, waitingOn, TO_ALL, type Run,
   claimPaths, markVerdictsDelivered, retireMember, touchMember, undeliveredVerdicts, memberName, memberTitle,
@@ -493,5 +493,29 @@ describe("task dependencies by position or id", () => {
     expect(two.added.map((task) => task.deps)).toEqual([[], ["T5"]]);
     const later = addTasks(createRun({ id: "R", leadAgentId: "l", workspaceId: "w", mode: "team", title: "t", now: T }), [{ title: "A", after: [2] }, { title: "B" }], "lead", T);
     expect(later.errors[0]).toContain('"2" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)');
+  });
+});
+
+describe("bounded continuation", () => {
+  it("keeps open work unfinished and only rearms for distinct original completions", () => {
+    const base = idle(team(), "a", "u");
+    const run: Run = { ...base, continuation: {}, round: base.rounds, tasks: base.tasks.map(t => ({ ...t, role: "missing" })) };
+    expect(runFinished(run)).toBe(false);
+    expect(reserveContinuation(team(), 0)).toBeNull();
+    expect(reserveContinuation({ ...run, status: "closed" }, 0)).toBeNull();
+    expect(reserveContinuation({ ...run, mode: "delegation" }, 0)).toBeNull();
+    expect(reserveContinuation({ ...run, continuation: { failures: 2 } }, 0)).toBeNull();
+    const once = reserveContinuation(run, 0)!;
+    expect(once.continuation?.remaining).toHaveLength(4);
+    const more = addTasks(once, [{title: "side", role: "missing"}], "lead", T).run;
+    const done = (r: Run, id: string): Run => ({ ...r, tasks: r.tasks.map(t => t.id === id ? { ...t, state: "done" } : t) });
+    expect(reserveContinuation(done(more, "T5"), 90000)).toBeNull();
+    const progress = done(once, "T1");
+    expect(reserveContinuation(progress, 5000)).toBeNull();
+    const twice = reserveContinuation(progress, 90000)!;
+    expect(twice.continuation?.remaining).toEqual(["T2", "T3", "T4"]);
+    expect(reserveContinuation({ ...twice, tasks: once.tasks }, 180000)).toBeNull();
+    expect(reserveContinuation(twice, 200000)).toBeNull();
+    expect(runFinished(done(done(done(twice, "T2"), "T3"), "T4"))).toBe(true);
   });
 });

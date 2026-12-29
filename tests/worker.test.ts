@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { outdatedTaiwanTerms } from "./taiwan-terms";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
-import { advance, handleShim, initCollaboration, onAgentStatus, reapGonePlanners, reconcile, reports, trySummarize } from "../src/worker/collab";
+import { setContinuation, advance, handleShim, initCollaboration, onAgentStatus, reapGonePlanners, reconcile, reports, trySummarize } from "../src/worker/collab";
 import { createApi } from "../src/worker/api";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, OPENCODE_HOOK_BUDGET_MS, parseDirective, shellQuote, shellTokens, shellWords, takeHookLaunchNote, type HookDeps } from "../src/worker/hooks";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "../src/worker/orchestra";
@@ -1763,6 +1763,26 @@ describe("team members whose turn ends before their work does", () => {
   /** Backdates a member's current work, so its next turn end counts (a codex turn needs 15 s). */
   const backdate = (runId: string, terminalId: string) => store.mutate(runId, (current) => updateMember(current, terminalId, { dispatchedAt: minuteAgo() }, new Date().toISOString()));
   const member = (runId: string, terminalId: string) => store.get(runId)!.members.find((entry) => entry.agentId === terminalId)!;
+
+  it("opts in one legacy run and coalesces racing idle checks across reloads", async () => {
+    const { runId } = await teamRun(1, [{ title: "Blocked", role: "missing" }]);
+    await store.mutate(runId, r => ({ ...r, members: r.members.map(m => ({ ...m, state: "done", collected: true })) }));
+    fake.noteWorking("lead1");
+    fake.idle("lead1");
+    expect(await setContinuation("other", runId, true)).toBe(false);
+    await advance(runId);
+    expect(fake.sent).toHaveLength(0);
+    await Promise.all([setContinuation("lead1", runId, true), setContinuation("lead1", runId, true)]);
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.sent[0]!.text).toContain("[T1]");
+    fake.idle("lead1");
+    const loaded = new Store(join(root, ".data"));
+    await loaded.load();
+    initCollaboration(fake, loaded, async session => ({ team: session.team, source: "test" }));
+    await advance(runId);
+    expect(loaded.get(runId)?.continuation?.remaining).toEqual(["T1"]);
+    expect(fake.sent).toHaveLength(1);
+  });
 
   it("reminds a member of the task it still holds, and keeps the task with it", async () => {
     const { runId, writer } = await teamRun(1, [{ title: "Write the list", role: "writer" }]);

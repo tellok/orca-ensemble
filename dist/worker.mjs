@@ -510,7 +510,7 @@ function runFinished(run) {
   if (!roundComplete(run)) return false;
   if (run.mode === "delegation") return true;
   if (run.mode === "swarm") return !openTasks(run).length && !openHandoffs(run).length && !undeliveredHandoffs(run).length;
-  return run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length;
+  return (!run.continuation || !openTasks(run).length) && run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length;
 }
 function workingMembers(run) {
   return run.members.filter(busy);
@@ -1156,6 +1156,28 @@ function confirmsBrief(conversation, after, quote) {
     const text2 = squash(message.text);
     return text2.includes(needle) && needle.length >= Math.min(text2.length, Math.ceil(text2.length * 0.4));
   });
+}
+function reserveContinuation(run, at) {
+  const prior = run.continuation;
+  if (!prior || run.mode !== "team" || run.status !== "active" || !roundComplete(run)) return null;
+  if (pendingPlans(run).length || undeliveredVerdicts(run).length || !openTasks(run).length) return null;
+  const step = nextStep(run);
+  if (step.kind !== "none" && step.kind !== "notify-lead") return null;
+  if ((prior.failures ?? 0) >= 2 || prior.at !== void 0 && at - prior.at < 6e4) return null;
+  const done = new Set(run.tasks.filter((t) => t.state === "done").map((t) => t.id));
+  const remaining = prior.remaining?.filter((id) => !done.has(id)) ?? openTasks(run).map((t) => t.id);
+  if (prior.remaining && remaining.length >= prior.remaining.length) return null;
+  return { ...run, continuation: { remaining, at }, notifiedRound: step.kind === "notify-lead" ? run.round : run.notifiedRound };
+}
+function continuationNotice(run) {
+  const tasks = openTasks(run);
+  const ids = tasks.slice(0, 24).map((t) => t.id).join(",") + (tasks.length > 24 ? "…" : "");
+  return PLUGIN_MESSAGE_PREFIX + " " + run.id + " · " + tasks.length + " [" + ids + "] " + say(
+    run,
+    "Idle with unfinished work. Check relevant results and dependencies only. Continue authorized independent work now, including local alternatives for blockers. Respect stops, locks, retry limits, permissions and independent acceptance. If all blocked, report each blocker and minimum unblock condition once. No polling or duplicate tasks.",
+    "空闲但未完成。按需核对相关结果和依赖，立即续派已授权的独立工作，优先解决本地可处理的阻塞。遵守停工指令、锁、重试上限、权限和独立验收。若全受阻，逐项说明最小解阻条件后等待，勿轮询、重复建卡或重复验证。",
+    "閒置但未完成。按需核對相關結果和依賴，立即續派已授權的獨立工作，優先解決本機可處理的阻塞。遵守停工指令、鎖、重試上限、權限和獨立驗收。若全受阻，逐項說明最小解阻條件後等待，勿輪詢或重複建卡。"
+  );
 }
 
 // src/shared/focus.ts
@@ -11425,6 +11447,15 @@ async function staff(runId) {
     }
   }
 }
+async function setContinuation(lead, id, enabled) {
+  const ctx = store.lead(lead);
+  const run = store.leadRun(lead, true);
+  if (!ctx || ctx.endedAt || !run || run.id !== id || run.mode !== "team" || run.workspaceId !== ctx.workspaceId) return false;
+  const updated = await store.mutate(id, (current) => current.status !== "active" || !!current.continuation === enabled ? current : { ...current, continuation: enabled ? {} : void 0 });
+  if (updated.status !== "active") return false;
+  if (enabled) await advance(id);
+  return true;
+}
 function advance(runId, depth = 0) {
   return asActor("plugin", () => moveAlong(runId, depth));
 }
@@ -11491,6 +11522,13 @@ async function moveAlong(runId, depth) {
       for (const entry of attention) next = updateMember(next, entry.agentId, { attentionTold: entry.told }, now());
       return next;
     }
+    if (current.continuation && !isStaffing(runId) && store.leadRun(current.leadAgentId, true)?.id === runId) {
+      const reserved = reserveContinuation(current, Date.now());
+      if (reserved) {
+        action = { kind: "continue", prior: current, reserved };
+        return reserved;
+      }
+    }
     if (step.kind === "notify-lead") {
       action = { kind: "notify", round: current.round, previous: current.notifiedRound };
       return { ...current, notifiedRound: current.round };
@@ -11499,6 +11537,26 @@ async function moveAlong(runId, depth) {
   }).catch(() => void 0);
   const taken = action;
   if (!taken) return;
+  if (taken.kind === "continue") {
+    const { prior, reserved } = taken;
+    const id = prior.leadAgentId;
+    const ctx = store.lead(id);
+    if (!orca().stateOf(id)) await refreshAgents(prior.workspaceId).catch(() => void 0);
+    const live2 = store.get(runId);
+    const ready = !!ctx && !ctx.endedAt && (!ctx.brief || !!ctx.brief.confirmedBy);
+    const attempt = ready && orca().isIdle(id) && !isStaffing(runId) && live2?.status === "active" && live2.continuation === reserved.continuation && roundComplete(live2) && !pendingPlans(live2).length && !undeliveredVerdicts(live2).length && openTasks(live2).length > 0;
+    const sent2 = attempt && await orca().send(id, continuationNotice(live2)).catch(() => false);
+    if (sent2) {
+      await store.log(runId, [{ component: "tasks", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: "replan", note: String(openTasks(live2).length) }]);
+    } else {
+      await store.mutate(runId, (current) => current.continuation !== reserved.continuation ? current : {
+        ...current,
+        notifiedRound: prior.notifiedRound,
+        continuation: attempt ? { ...prior.continuation, at: Date.now(), failures: (prior.continuation?.failures ?? 0) + 1 } : prior.continuation
+      });
+    }
+    return;
+  }
   if (taken.kind === "dispatch") {
     const ctx = await leadContext({ id: taken.run.leadAgentId, workspaceId: taken.run.workspaceId }).catch(() => null);
     for (const { taskId, agentId } of taken.assignments) {
@@ -12364,7 +12422,7 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
     const autoApproved = pending.confirmedBy === "auto";
     const full = { ...pending.brief, userConfirmation: autoApproved ? "" : userConfirmation.trim(), ...autoApproved ? { autoApproved: true } : {} };
     if (store.lead(leadId)?.endedAt) return fail(tr("This team session has ended.", "这个团队会话已结束。", "這個團隊工作階段已結束。"));
-    let run = await store.create(createRun({ id: store.newId(), leadAgentId: leadId, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, language: lang, now: now() }));
+    let run = await store.create({ ...createRun({ id: store.newId(), leadAgentId: leadId, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, language: lang, now: now() }), continuation: {} });
     await store.setPendingBrief(leadId, null);
     const plan = tasks.length ? tasks : specs.map((spec) => ({
       title: tr(`${spec.name}: its part of the brief`, `${spec.name}：简报中属于它的部分`, `${spec.name}：簡報中屬於它的部分`),
@@ -12694,7 +12752,11 @@ ${message}` : message)).catch(() => false);
       const run = store.get(first.id);
       const final = finished(run);
       const { text: text2, readSeq } = resultsText(run);
-      await store.mutate(run.id, (current) => ({ ...markCollected(current, now(), readSeq), notifiedRound: final ? Math.max(current.notifiedRound, current.round) : current.notifiedRound }));
+      const idleBoard = run.mode === "team" && !!run.continuation && roundComplete(run) && openTasks(run).length > 0 && !pendingPlans(run).length && !unstaffedRoles(run).length;
+      await store.mutate(run.id, (current) => {
+        const base = idleBoard && current === run ? reserveContinuation(current, Date.now()) ?? current : current;
+        return { ...markCollected(base, now(), readSeq), notifiedRound: final ? Math.max(base.notifiedRound, base.round) : base.notifiedRound };
+      });
       const endTurn = tr("End your turn now; the plugin messages you when the run needs you.", "现在结束你的回合；运行需要你时插件会给你发消息。", "現在結束你的回合；執行需要你時外掛會給你發訊息。");
       const stalled = promptsFor(lang).stalledLine(run);
       const unstaffed = !final && run.mode === "team" && !workingMembers(run).length ? staffFailuresOf(run.id).filter((failure2) => staffableRoles(ctx, run).some((role) => key(role) === key(failure2.role))) : [];
@@ -12703,7 +12765,7 @@ ${stalled}` : "") : run.mode === "swarm" ? tr("Every member has reported back. C
         `No member is working: the plugin could not start a member for ${unstaffed.map((failure2) => `${failure2.role} (${failure2.message})`).join("; ")}. It tries again every 30 seconds. Remove the cause, or give the tasks to another role (${L.tasks}), and tell the user if it needs them.`,
         `没有成员在工作：插件无法为 ${unstaffed.map((failure2) => `${failure2.role}（${failure2.message}）`).join("；")} 启动成员，每 30 秒会重试一次。请排除原因，或把任务交给别的角色（${L.tasks}）；需要用户处理时告诉用户。`,
         `沒有成員在工作：外掛無法為 ${unstaffed.map((failure2) => `${failure2.role}（${failure2.message}）`).join("；")} 啟動成員，每 30 秒會重試一次。請排除原因，或把任務交給別的角色（${L.tasks}）；需要使用者處理時告訴使用者。`
-      ) : run.mode === "swarm" && stalled ? tr(`The swarm run is not finished. ${stalled} ${endTurn}`, `蜂群运行尚未结束。${stalled}${endTurn}`, `蜂群執行尚未結束。${stalled}${endTurn}`) : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`, `成員還在工作。${endTurn}`);
+      ) : run.mode === "swarm" && stalled ? tr(`The swarm run is not finished. ${stalled} ${endTurn}`, `蜂群运行尚未结束。${stalled}${endTurn}`, `蜂群執行尚未結束。${stalled}${endTurn}`) : idleBoard ? continuationNotice(run) : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`, `成員還在工作。${endTurn}`);
       return leadMail(agent.id, ok(`${head}
 
 ${text2}`, { runId: run.id, final, members: run.members.map(({ role, title, state }) => ({ role, title, state })) }));
@@ -13810,6 +13872,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team in Orca,
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
                                                  a brief waits for confirmation, or it needs a permission
+  ${CLIENT_BIN} progress <lead> <run> on|off    Enable or disable bounded idle replanning for a team run
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|swarm|none>   Switch the session's mode (until auto has chosen)
@@ -14084,6 +14147,12 @@ async function handleClient(request, deps) {
       if (typeof found === "string") return fail2(found);
       const seconds = Math.min(Math.max(Number(text(flags.timeout) ?? 540) || 540, 5), 3600);
       return waitFor(found.terminalId, seconds);
+    }
+    case "progress": {
+      const [id, run, mode] = words;
+      if (!id || !run || words.length !== 3 || mode !== "on" && mode !== "off") return fail2("Use progress <full lead id> <run> on|off");
+      if (!await deps.setContinuation?.(id, run, mode === "on")) return fail2("No matching active team run.");
+      return ok2([run + " continuation " + mode], { run, mode });
     }
     case "say": {
       const [given, ...rest] = words;
@@ -14515,7 +14584,7 @@ async function activate(orca2) {
     return inLanguage(languageFromLocale(locale), "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.", "在右侧「智能体团队」面板里选择团队并开始。也可以在新 agent 的第一条消息开头写 @team。", "在右側「代理團隊」面板裡選擇團隊並開始。也可以在新 agent 的第一條訊息開頭寫 @team。");
   });
   const serve = (request, caller) => {
-    if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text2) => adapter.send(id, text2), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { setContinuation, api, lastReply: lastMessage, send: (id, text2) => adapter.send(id, text2), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
