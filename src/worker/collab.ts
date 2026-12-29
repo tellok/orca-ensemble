@@ -708,6 +708,12 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   if (!live || live.status !== "active") return;
   if (store.lead(live.leadAgentId)?.endedAt) return;
   await staff(runId).catch((error) => console.error(`[ensemble] staffing ${runId} failed`, error));
+  // Structured chats may be absent from agents.list after a worker reload.
+  // Probe only when a notice is due, outside the store queue. Unknown stays unsafe.
+  const lead = store.lead(live.leadAgentId);
+  const candidate = store.get(runId);
+  const probed = lead && candidate && reserveContinuation(candidate, Date.now())
+    ? await orca().probeState(live.leadAgentId, lead.path, lead.workspaceId).catch(() => null) : null;
   let action: Action | null = null;
   await store.mutate(runId, (current) => {
     if (current.status !== "active" || store.lead(current.leadAgentId)?.endedAt) return current;
@@ -769,7 +775,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
       for (const entry of attention) next = updateMember(next, entry.agentId, { attentionTold: entry.told }, now());
       return next;
     }
-    if (current.continuation && !isStaffing(runId) && store.leadRun(current.leadAgentId, true)?.id === runId) {
+    if ((probed === "done" || probed === "waiting") && current.continuation && !isStaffing(runId) && store.leadRun(current.leadAgentId, true)?.id === runId) {
       const reserved = reserveContinuation(current, Date.now());
       if (reserved) {
         action = { kind: "continue", prior: current, reserved };
@@ -788,10 +794,10 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
     const { prior, reserved } = taken;
     const id = prior.leadAgentId;
     const ctx = store.lead(id);
-    if (!orca().stateOf(id)) await refreshAgents(prior.workspaceId).catch(() => undefined);
+    const state = orca().stateOf(id) ?? probed;
     const live = store.get(runId);
     const ready = !!ctx && !ctx.endedAt && (!ctx.brief || !!ctx.brief.confirmedBy);
-    const attempt = ready && orca().isIdle(id) && !isStaffing(runId) && live?.status === "active"
+    const attempt = ready && (state === "done" || state === "waiting") && !isStaffing(runId) && live?.status === "active"
       && live.continuation === reserved.continuation && roundComplete(live) && !pendingPlans(live).length
       && !undeliveredVerdicts(live).length && openTasks(live).length > 0;
     const sent = attempt && await orca().send(id, continuationNotice(live)).catch(() => false);

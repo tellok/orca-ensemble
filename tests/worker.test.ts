@@ -1767,10 +1767,12 @@ describe("team members whose turn ends before their work does", () => {
   it("opts in one legacy run and coalesces racing idle checks across reloads", async () => {
     const { runId } = await teamRun(1, [{ title: "Blocked", role: "missing" }]);
     await store.mutate(runId, r => ({ ...r, members: r.members.map(m => ({ ...m, state: "done", collected: true })) }));
-    fake.noteWorking("lead1");
-    fake.idle("lead1");
+    fake.agents.delete("lead1");
+    vi.spyOn(fake, "probeState").mockResolvedValueOnce(null).mockResolvedValue("done");
     expect(await setContinuation("other", runId, true)).toBe(false);
     await advance(runId);
+    expect(fake.sent).toHaveLength(0);
+    await setContinuation("lead1", runId, true);
     expect(fake.sent).toHaveLength(0);
     await Promise.all([setContinuation("lead1", runId, true), setContinuation("lead1", runId, true)]);
     expect(fake.sent).toHaveLength(1);
