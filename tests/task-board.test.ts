@@ -509,6 +509,8 @@ describe("bounded continuation", () => {
     expect(once.continuation?.remaining).toHaveLength(4);
     const notice = continuationNotice({ ...once, language: "zh" });
     expect(notice).toContain("一次只读分析");
+    for (const word of ["关联卡", "选项", "推荐", "理由", "影响", "授权边界", "回复模板", "不代批"]) expect(notice).toContain(word);
+    expect(continuationNotice({ ...once, language: "zh" }, true)).not.toContain("立即续派");
     expect(notice).toContain("重试上限");
     expect(notice).not.toContain("Schema");
     expect(notice.length).toBeLessThan(350);

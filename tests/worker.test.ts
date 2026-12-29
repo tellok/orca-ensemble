@@ -1769,6 +1769,31 @@ describe("team members whose turn ends before their work does", () => {
   const backdate = (runId: string, terminalId: string) => store.mutate(runId, (current) => updateMember(current, terminalId, { dispatchedAt: minuteAgo() }, new Date().toISOString()));
   const member = (runId: string, terminalId: string) => store.get(runId)!.members.find((entry) => entry.agentId === terminalId)!;
 
+  it("sends one decision-only catch-up on an opted-in legacy checkpoint without unlocking work", async () => {
+    const { runId } = await teamRun(1, [{ title: "Needs consent", role: "missing" }]);
+    fake.noteWorking("lead1");
+    fake.idle("lead1");
+    expect(await setContinuation("lead1", runId, "decisions")).toBe(false);
+    const before = await store.mutate(runId, r => ({ ...r, continuation: {remaining: ["T1"], at: 0},
+      members: r.members.map(m => ({ ...m, state: "done", collected: true })) }));
+    expect(await setContinuation("other", runId, "decisions")).toBe(false);
+    await advance(runId);
+    expect(fake.sent).toHaveLength(0);
+    await Promise.all([setContinuation("lead1", runId, "decisions"), setContinuation("lead1", runId, "decisions")]);
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.sent[0]!.text).toContain("No new work");
+    expect(fake.sent[0]!.text).toContain("D1/D2");
+    const after = store.get(runId)!;
+    expect(after.continuation).toMatchObject({remaining:["T1"], decisionRequest:"issued"});
+    expect(after.tasks).toEqual(before.tasks);
+    expect(after.claims).toEqual(before.claims);
+    expect(after.events.at(-1)?.subject).toBe("decisions");
+    fake.idle("lead1");
+    expect(await setContinuation("lead1", runId, "decisions")).toBe(false);
+    await advance(runId);
+    expect(fake.sent).toHaveLength(1);
+  });
+
   it("opts in one legacy run and coalesces racing idle checks across reloads", async () => {
     const { runId } = await teamRun(1, [{ title: "Blocked", role: "missing" }]);
     await store.mutate(runId, r => ({ ...r, members: r.members.map(m => ({ ...m, state: "done", collected: true })) }));

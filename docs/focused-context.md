@@ -29,3 +29,20 @@ full prompt for future launches. The confirmed brief, role restrictions and
 task context still travel with the kickoff. Reused sessions retain role updates.
 Members can request the current full policy with
 `agent-team read '{"view":"goal"}'` without consuming the board's unread posts.
+
+## Decisions before an idle Team waits
+
+The bounded continuation, inline wait result and round-end notice ask the lead to
+consolidate outstanding user choices in the main chat. Include affected tasks,
+options, a recommendation with reasoning and impact, permission boundaries and
+a reply template. Separate missing evidence and downstream dependencies from
+actual choices. Continue authorized independent work. Recommendations grant
+no permission. The lead interprets replies under existing project approvals.
+No additional model polling or automatic approval is introduced.
+
+For an opted-in run parked before decision prompts existed, use
+`orca-ensemble progress <full-lead-id> <run-id> decisions` once. This requests
+a read-only digest from an idle lead and records a tasks/notify event with
+subject `decisions` on delivery. A successful command can mean queued.
+Check the user-visible reply separately. No existing run is opted in by this
+command. The checkpoint prevents repeated catch-ups across sweeps or reloads.

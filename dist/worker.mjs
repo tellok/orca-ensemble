@@ -1166,18 +1166,34 @@ function reserveContinuation(run, at) {
   if ((prior.failures ?? 0) >= 2 || prior.at !== void 0 && at - prior.at < 6e4) return null;
   const done = new Set(run.tasks.filter((t) => t.state === "done").map((t) => t.id));
   const remaining = prior.remaining?.filter((id) => !done.has(id)) ?? openTasks(run).map((t) => t.id);
-  if (prior.remaining && remaining.length >= prior.remaining.length) return null;
-  return { ...run, continuation: { remaining, at }, notifiedRound: step.kind === "notify-lead" ? run.round : run.notifiedRound };
+  if (prior.decisionRequest !== "queued" && prior.remaining && remaining.length >= prior.remaining.length) return null;
+  return { ...run, continuation: { remaining, at, decisionRequest: "issued" }, notifiedRound: step.kind === "notify-lead" ? run.round : run.notifiedRound };
 }
-function continuationNotice(run) {
+function decisionInstructions(run) {
+  if (!run.continuation || run.mode !== "team" || !openTasks(run).length) return "";
+  return say(
+    run,
+    "Before waiting, ask the user once in chat for all unresolved decisions across the entire board. Group by root cause. Give D1/D2 IDs, affected cards, choices, recommendation, reasons, tradeoffs, exact approval scope and a reply template. Separate dependencies and missing evidence. Skip resolved or unchanged requests. Continue unrelated authorized work. Resume only explicitly approved paths with original checks.",
+    "等待前核全板，主聊天一次问清所有未决项。按根因合并，列D1等编号、关联卡、选项、推荐、理由、影响、授权边界和回复模板。依赖和缺证另列。已决或已问无变化不重问。不代批，局部答复只恢复获批路径，保留原验收，其他已授权工作继续。",
+    "等待前核全板，主聊天一次問清所有未決項。按根因合併，列D1等編號、關聯卡、選項、推薦、理由、影響、授權邊界和回覆範本。依賴和缺證另列。已決或已問無變化不重問。不代批，局部答覆只恢復獲批路徑，保留原驗收，其他已授權工作繼續。"
+  );
+}
+function continuationNotice(run, decisionsOnly = false) {
   const tasks = openTasks(run);
   const ids = tasks.slice(0, 24).map((t) => t.id).join(",") + (tasks.length > 24 ? "…" : "");
-  return PLUGIN_MESSAGE_PREFIX + " " + run.id + " · " + tasks.length + " [" + ids + "] " + say(
+  const prefix = PLUGIN_MESSAGE_PREFIX + " " + run.id + " · " + tasks.length + " [" + ids + "] ";
+  if (decisionsOnly) return prefix + say(
+    run,
+    "Use existing evidence only to consolidate decisions now. No new work, retries, edits or approvals. Include the effects of deferring and downstream dependencies. ",
+    "现在仅据已有证据汇总待决问题，覆盖所有未结卡，说明暂缓后果和下游解锁关系。不要派工、改文件、重试或更改锁和审批。不得将方案选择扩大为执行或外部访问授权。",
+    "現在僅據已有證據彙整待決問題，涵蓋所有未結卡，說明暫緩後果與下游依賴。不要派工、修改、重試或更改鎖和審批。"
+  ) + decisionInstructions(run);
+  return prefix + say(
     run,
     "Idle with unfinished work. Check relevant results and dependencies only. Continue authorized independent work now, including local alternatives for blockers. Respect stops, locks, retry limits, permissions and independent acceptance. Before declaring all blocked, check prior findings. For an unresolved technical question, delegate one authorized read-only comparison of alternatives and discriminating tests. Reclaim only safely handed-off idle slots if full. If still blocked, report each blocker and minimum unblock condition once. No polling or duplicate tasks.",
-    "空闲但未完成。按需核对相关结果和依赖，立即续派已授权的独立工作，优先解决本地可处理的阻塞。遵守停工指令、锁、重试上限、权限和独立验收。判定全受阻前先查已有结论。若仍有可在授权内解决的技术分歧，派一名成员做一次只读分析，给出等价方案、区分用例及审批边界。满员仅安全退役已交接的空闲岗。仍全受阻则逐项说明最小解阻条件后等待，勿轮询、重复建卡或重复验证。",
+    "空闲未完成。核相关结果和依赖，立即续派已授权独立工作。遵守停工、锁、重试上限、权限与独验。技术分歧先查结论，必要时授权内派一人做一次只读分析，列等价方案和区分用例。满员仅退役已交接空闲岗。勿轮询、重复建卡或重复验证。",
     "閒置但未完成。按需核對相關結果和依賴，立即續派已授權的獨立工作，優先解決本機可處理的阻塞。遵守停工指令、鎖、重試上限、權限和獨立驗收。判定全受阻前先查既有結論。若仍有授權內可處理的技術分歧，派一名成員做一次唯讀分析，提出等價方案、區分案例及審批邊界。滿員僅安全退役已交接的閒置成員。仍全受阻則逐項說明最小解阻條件後等待，勿輪詢或重複建卡。"
-  );
+  ) + decisionInstructions(run);
 }
 
 // src/shared/focus.ts
@@ -11474,6 +11490,16 @@ async function setContinuation(lead, id, enabled) {
   const ctx = store.lead(lead);
   const run = store.leadRun(lead, true);
   if (!ctx || ctx.endedAt || !run || run.id !== id || run.mode !== "team" || run.workspaceId !== ctx.workspaceId) return false;
+  if (enabled === "decisions") {
+    const queued = await store.mutate(id, (current) => {
+      const prior = current.continuation;
+      if (!prior?.remaining || prior.decisionRequest || !roundComplete(current) || current.status !== "active" || !openTasks(current).length || pendingPlans(current).length || undeliveredVerdicts(current).length || nextStep(current).kind !== "none" || (prior.failures ?? 0) >= 2) return current;
+      return { ...current, continuation: { ...prior, decisionRequest: "queued" } };
+    });
+    if (queued.continuation?.decisionRequest !== "queued") return false;
+    await advance(id);
+    return true;
+  }
   const updated = await store.mutate(id, (current) => current.status !== "active" || !!current.continuation === enabled ? current : { ...current, continuation: enabled ? {} : void 0 });
   if (updated.status !== "active") return false;
   if (enabled) await advance(id);
@@ -11571,9 +11597,10 @@ async function moveAlong(runId, depth) {
     const live2 = store.get(runId);
     const ready = !!ctx && !ctx.endedAt && (!ctx.brief || !!ctx.brief.confirmedBy);
     const attempt = ready && (state === "done" || state === "waiting") && !isStaffing(runId) && live2?.status === "active" && live2.continuation === reserved.continuation && roundComplete(live2) && !pendingPlans(live2).length && !undeliveredVerdicts(live2).length && openTasks(live2).length > 0;
-    const sent2 = attempt && await orca().send(id, continuationNotice(live2)).catch(() => false);
+    const digest = prior.continuation?.decisionRequest === "queued";
+    const sent2 = attempt && await orca().send(id, continuationNotice(live2, digest)).catch(() => false);
     if (sent2) {
-      await store.log(runId, [{ component: "tasks", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: "replan", note: String(openTasks(live2).length) }]);
+      await store.log(runId, [{ component: "tasks", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: digest ? "decisions" : "replan", note: String(openTasks(live2).length) }]);
     } else {
       await store.mutate(runId, (current) => current.continuation !== reserved.continuation ? current : {
         ...current,
@@ -11707,7 +11734,8 @@ async function moveAlong(runId, depth) {
     if (deliveredAny) await advance(runId, depth + 1);
     return;
   }
-  const sent = await sendWhenIdle(run.leadAgentId, promptsFor(run.language).leadNoticePrompt(run), 4).catch(() => false);
+  const notice = [promptsFor(run.language).leadNoticePrompt(run), decisionInstructions(run)].filter(Boolean).join("\n");
+  const sent = await sendWhenIdle(run.leadAgentId, notice, 4).catch(() => false);
   if (!sent) await store.mutate(runId, (current) => current.notifiedRound === taken.round ? { ...current, notifiedRound: taken.previous } : current);
   else await store.log(runId, [{ component: run.mode === "team" ? "tasks" : run.mode === "swarm" ? "handoffs" : "reports", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: run.mode === "team" ? String(taken.round) : run.mode === "swarm" ? runFinished(run) ? "all results returned" : "not finished" : `batch ${taken.round}`, note: "" }]);
 }
@@ -12791,7 +12819,7 @@ ${stalled}` : "") : run.mode === "swarm" ? tr("Every member has reported back. C
         `No member is working: the plugin could not start a member for ${unstaffed.map((failure2) => `${failure2.role} (${failure2.message})`).join("; ")}. It tries again every 30 seconds. Remove the cause, or give the tasks to another role (${L.tasks}), and tell the user if it needs them.`,
         `没有成员在工作：插件无法为 ${unstaffed.map((failure2) => `${failure2.role}（${failure2.message}）`).join("；")} 启动成员，每 30 秒会重试一次。请排除原因，或把任务交给别的角色（${L.tasks}）；需要用户处理时告诉用户。`,
         `沒有成員在工作：外掛無法為 ${unstaffed.map((failure2) => `${failure2.role}（${failure2.message}）`).join("；")} 啟動成員，每 30 秒會重試一次。請排除原因，或把任務交給別的角色（${L.tasks}）；需要使用者處理時告訴使用者。`
-      ) : run.mode === "swarm" && stalled ? tr(`The swarm run is not finished. ${stalled} ${endTurn}`, `蜂群运行尚未结束。${stalled}${endTurn}`, `蜂群執行尚未結束。${stalled}${endTurn}`) : idleBoard ? continuationNotice(run) : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`, `成員還在工作。${endTurn}`);
+      ) : run.mode === "swarm" && stalled ? tr(`The swarm run is not finished. ${stalled} ${endTurn}`, `蜂群运行尚未结束。${stalled}${endTurn}`, `蜂群執行尚未結束。${stalled}${endTurn}`) : idleBoard ? continuationNotice(run, run.continuation?.decisionRequest === "queued") : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`, `成員還在工作。${endTurn}`);
       return leadMail(agent.id, ok(`${head}
 
 ${text2}`, { runId: run.id, final, members: run.members.map(({ role, title, state }) => ({ role, title, state })) }));
@@ -13904,7 +13932,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team in Orca,
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
                                                  a brief waits for confirmation, or it needs a permission
-  ${CLIENT_BIN} progress <lead> <run> on|off    Enable or disable bounded idle replanning for a team run
+  ${CLIENT_BIN} progress <lead> <run> on|off|decisions    Enable, disable, or request one decision digest for an older idle checkpoint
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|swarm|none>   Switch the session's mode (until auto has chosen)
@@ -14182,8 +14210,8 @@ async function handleClient(request, deps) {
     }
     case "progress": {
       const [id, run, mode] = words;
-      if (!id || !run || words.length !== 3 || mode !== "on" && mode !== "off") return fail2("Use progress <full lead id> <run> on|off");
-      if (!await deps.setContinuation?.(id, run, mode === "on")) return fail2("No matching active team run.");
+      if (!id || !run || words.length !== 3 || mode !== "on" && mode !== "off" && mode !== "decisions") return fail2("Use progress <full lead id> <run> on|off|decisions");
+      if (!await deps.setContinuation?.(id, run, mode === "decisions" ? mode : mode === "on")) return fail2("No matching active team run.");
       return ok2([run + " continuation " + mode], { run, mode });
     }
     case "say": {

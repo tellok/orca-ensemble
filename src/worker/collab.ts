@@ -5,7 +5,7 @@ import { focusBoard, recentBoard } from "../shared/focus";
 // (staffing, handing out tasks, review rounds, notices), and the commands themselves.
 import * as z from "zod";
 import {
-  reserveContinuation, continuationNotice, openTasks, addBatch, addHandoff, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
+  decisionInstructions, reserveContinuation, continuationNotice, openTasks, addBatch, addHandoff, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
   DEFAULT_TEAM_ROUNDS, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markHandoffDelivered, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
   MAX_ROUNDS, MEMBER_POST_KINDS, memberName, memberOf, memberTitle, nextStep, owedHandoffs, pathsOverlap, pendingPlans, rejectTask, releaseClaims, releaseTask,
   retireMember, retireRole, resolveHandoff, reviewPlan, returnToLead, roundComplete, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, summarizeSwarm, taskBoardText, taskDetail, taskOf,
@@ -676,10 +676,24 @@ async function staff(runId: string): Promise<void> {
   }
 }
 
-export async function setContinuation(lead: string, id: string, enabled: boolean): Promise<boolean> {
+export async function setContinuation(lead: string, id: string, enabled: boolean | "decisions"): Promise<boolean> {
   const ctx = store.lead(lead);
   const run = store.leadRun(lead, true);
   if (!ctx || ctx.endedAt || !run || run.id !== id || run.mode !== "team" || run.workspaceId !== ctx.workspaceId) return false;
+  if (enabled === "decisions") {
+    // Explicit catch-up for a pre-digest checkpoint only. No global migration
+    // and no resetting the progress watermark or the failure budget.
+    const queued = await store.mutate(id, current => {
+      const prior = current.continuation;
+      if (!prior?.remaining || prior.decisionRequest || !roundComplete(current) || current.status !== "active"
+        || !openTasks(current).length || pendingPlans(current).length || undeliveredVerdicts(current).length
+        || nextStep(current).kind !== "none" || (prior.failures ?? 0) >= 2) return current;
+      return { ...current, continuation: { ...prior, decisionRequest: "queued" } };
+    });
+    if (queued.continuation?.decisionRequest !== "queued") return false;
+    await advance(id);
+    return true;
+  }
   const updated = await store.mutate(id, current => current.status !== "active" || !!current.continuation === enabled
     ? current : { ...current, continuation: enabled ? {} : undefined });
   if (updated.status !== "active") return false;
@@ -805,9 +819,10 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
     const attempt = ready && (state === "done" || state === "waiting") && !isStaffing(runId) && live?.status === "active"
       && live.continuation === reserved.continuation && roundComplete(live) && !pendingPlans(live).length
       && !undeliveredVerdicts(live).length && openTasks(live).length > 0;
-    const sent = attempt && await orca().send(id, continuationNotice(live)).catch(() => false);
+    const digest = prior.continuation?.decisionRequest === "queued";
+    const sent = attempt && await orca().send(id, continuationNotice(live, digest)).catch(() => false);
     if (sent) {
-      await store.log(runId, [{ component: "tasks", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: "replan", note: String(openTasks(live).length) }]);
+      await store.log(runId, [{ component: "tasks", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: digest ? "decisions" : "replan", note: String(openTasks(live).length) }]);
     } else {
       await store.mutate(runId, current => current.continuation !== reserved.continuation ? current : {
         ...current, notifiedRound: prior.notifiedRound,
@@ -958,7 +973,8 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
     if (deliveredAny) await advance(runId, depth + 1);
     return;
   }
-  const sent = await sendWhenIdle(run.leadAgentId, promptsFor(run.language).leadNoticePrompt(run), 4).catch(() => false);
+  const notice = [promptsFor(run.language).leadNoticePrompt(run), decisionInstructions(run)].filter(Boolean).join("\n");
+  const sent = await sendWhenIdle(run.leadAgentId, notice, 4).catch(() => false);
   // Not sent (the lead is busy): give the notice back, so the lead's turn end or the sweep sends it.
   if (!sent) await store.mutate(runId, (current) => (current.notifiedRound === taken.round ? { ...current, notifiedRound: taken.previous } : current));
   else await store.log(runId, [{ component: run.mode === "team" ? "tasks" : run.mode === "swarm" ? "handoffs" : "reports", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: run.mode === "team" ? String(taken.round) : run.mode === "swarm" ? (runFinished(run) ? "all results returned" : "not finished") : `batch ${taken.round}`, note: "" }]);
@@ -2225,7 +2241,7 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
               : run.mode === "swarm" && stalled
                 ? tr(`The swarm run is not finished. ${stalled} ${endTurn}`, `蜂群运行尚未结束。${stalled}${endTurn}`, `蜂群執行尚未結束。${stalled}${endTurn}`)
                 : idleBoard
-                  ? continuationNotice(run)
+                  ? continuationNotice(run, run.continuation?.decisionRequest === "queued")
                   : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`, `成員還在工作。${endTurn}`);
       return leadMail(agent.id, ok(`${head}\n\n${text}`, { runId: run.id, final, members: run.members.map(({ role, title, state }) => ({ role, title, state })) }));
     },
