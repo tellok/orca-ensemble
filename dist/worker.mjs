@@ -1173,9 +1173,9 @@ function decisionInstructions(run) {
   if (!run.continuation || run.mode !== "team" || !openTasks(run).length) return "";
   return say(
     run,
-    "Before waiting, ask the user once in chat for all unresolved decisions across the entire board. Group by root cause. Give D1/D2 IDs, affected cards, choices, recommendation, reasons, tradeoffs, exact approval scope and a reply template. Separate dependencies and missing evidence. Skip resolved or unchanged requests. Continue unrelated authorized work. Resume only explicitly approved paths with original checks.",
-    "等待前核全板，主聊天一次问清所有未决项。按根因合并，列D1等编号、关联卡、选项、推荐、理由、影响、授权边界和回复模板。依赖和缺证另列。已决或已问无变化不重问。不代批，局部答复只恢复获批路径，保留原验收，其他已授权工作继续。",
-    "等待前核全板，主聊天一次問清所有未決項。按根因合併，列D1等編號、關聯卡、選項、推薦、理由、影響、授權邊界和回覆範本。依賴和缺證另列。已決或已問無變化不重問。不代批，局部答覆只恢復獲批路徑，保留原驗收，其他已授權工作繼續。"
+    "Before waiting, ask the user once in chat for all unresolved decisions across the entire board. Group by root cause. Give D1/D2 IDs, affected cards, choices, recommendation, reasons, tradeoffs, exact approval scope and a reply template. Separate dependencies and missing evidence. Omit resolved items. Keep previously asked but unresolved items in the reply template with stable IDs. Do not resend unchanged requests. Continue unrelated authorized work. Resume only explicitly approved paths with original checks.",
+    "等待前核全板，主聊天一次问清所有未决项。按根因合并，列D1等编号、关联卡、选项、推荐、理由、影响、授权边界和回复模板。依赖和缺证另列。已决略过，已问未决沿用编号并列入回复模板，不重复催问。不代批，局部答复只恢复获批路径，保留原验收，其他已授权工作继续。",
+    "等待前核全板，主聊天一次問清所有未決項。按根因合併，列D1等編號、關聯卡、選項、推薦、理由、影響、授權邊界和回覆範本。依賴和缺證另列。已決略過，已問未決沿用編號並列入回覆範本，不重複催問。不代批，局部答覆只恢復獲批路徑，保留原驗收，其他已授權工作繼續。"
   );
 }
 function continuationNotice(run, decisionsOnly = false) {
