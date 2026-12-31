@@ -348,7 +348,7 @@ export function teamRoundPrompt(run: Run, since: number): string {
 export function mentionPrompt(run: Run, posts: readonly BoardPost[]): string {
   return [
     `${PLUGIN_MESSAGE_PREFIX} 團隊執行 ${run.id}：`,
-    inboxText(posts, "zh-Hant"),
+    inboxText(posts, "zh-Hant", run.mode === "team" ? "read" : undefined),
     "",
     `處理與你負責部分相關的內容。用 \`${M.post}\` 回答問題（kind "answer"，to 設為提問者）。如果有給你的就緒任務就接下（\`${M.task}\`），否則發一則 "done" 貼文說明有什麼變化，然後結束你的回合。`,
   ].join("\n");
@@ -383,7 +383,7 @@ export function leadNoticePrompt(run: Run): string {
 /** Tells an idle lead what came in while it wasn't waiting: posts addressed to it, and members that wait for the user. */
 export function leadAttentionPrompt(run: Run, mail: readonly BoardPost[], attention: readonly RunMember[]): string {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} 執行 ${run.id}「${run.title}」需要你處理。`];
-  if (mail.length) lines.push("", inboxText(mail, "zh-Hant"), "", `用 \`${T.broadcast}\` 或 \`${T.send}\` 回覆；如果涉及需求變更，先問使用者。請用繁體中文回覆。`);
+  if (mail.length) lines.push("", inboxText(mail, "zh-Hant", run.mode === "team" ? "board" : undefined), "", `用 \`${T.broadcast}\` 或 \`${T.send}\` 回覆；如果涉及需求變更，先問使用者。請用繁體中文回覆。`);
   if (attention.length) lines.push("", `等待使用者處理（在其終端機或對話中的權限請求）：${attention.map((member) => `${member.title}（${member.role}）`).join("、")}。告訴使用者是哪個成員需要處理；使用者回應後它會繼續。`);
   lines.push("", "然後結束你的回合：執行需要你時外掛會再傳訊息給你。");
   return lines.join("\n");

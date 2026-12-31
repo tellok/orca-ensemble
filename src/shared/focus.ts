@@ -1,4 +1,4 @@
-import { boardPage, mayTake, postLine, taskBoardText, taskDetail, taskLine, taskReady, type Run } from "./collab";
+import { previewPost, boardPage, mayTake, postLine, taskBoardText, taskDetail, taskLine, taskReady, type Run } from "./collab";
 import { inLanguage, MEMBER_TOOLS, type PromptLanguage } from "./modes";
 
 // A view only. Claims, approvals, dispatch and the authoritative board still use the original Run.
@@ -35,7 +35,7 @@ export function recentBoard(run: Run, lang: PromptLanguage, role?: string): stri
     "Recent posts only. Check earlier decisions if relevant or unclear before editing",
     "仅最近帖子。涉及历史决策或有疑问时，动手前回查",
     "僅最近貼文。涉及歷史決策或有疑問時，動手前回查");
-  const page = boardPage(run, start, Infinity);
+  const page = boardPage({ ...run, posts: run.posts.slice(-5).map(p => previewPost(p, lang, "read")) }, start, Infinity);
   // Also surface earlier lead decisions mentioning this role's open work, even
   // when the lead posted them as public notes rather than addressed mail.
   const ids = new Set(run.tasks.filter(t => t.role && role && mayTake({ role }, t) &&

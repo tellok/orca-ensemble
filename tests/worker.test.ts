@@ -473,6 +473,12 @@ describe("team mode through agent-team", () => {
     expect(run.posts[0]).toMatchObject({ author: "lead", kind: "brief" });
 
     const writer = fake.launched.find((entry) => entry.prompt.includes('You are "writer"'))!.terminalId;
+    const snapshot = JSON.parse((await shim("lead1", "status", {view:"delta"})).text);
+    expect(snapshot.runId).toBe(run.id);
+    expect(snapshot.counts.todo).toBe(2);
+    expect((await shim("lead1", "board", {post:1})).text).toContain("[END]");
+    expect((await shim(writer, "read", {post:1})).text).toContain("[END]");
+    expect((await shim(writer, "read", {post:999})).isError).toBe(true);
     const policy = await shim(writer, "read", { view: "goal" });
     expect(policy.text).toContain("Keep secrets out of notes.");
     expect(policy.text).not.toContain("Write the checks");
@@ -511,6 +517,50 @@ describe("team mode through agent-team", () => {
     expect(fake.launched).toHaveLength(1);
     expect(store.leadRun("lead1", true)!.members.map((member) => member.role)).toEqual(["writer"]);
   });
+});
+
+describe("posts to a busy lead (#89)", () => {
+  const post = (agent: string, text: string) => shim(agent, "post", { kind: "question", text, to: ["lead"] });
+  /** A team run with both members at work and the lead in a turn of its own. */
+  const busyRun = async () => {
+    await store.setLead(lead("team"));
+    await shim("lead1", "brief", { brief: { title: "Todo", goal: "A todo list", requirements: ["three items"], acceptance: ["three lines"] }, tasks: [{ title: "Write the list", role: "writer" }, { title: "Write the checks", role: "checker" }] });
+    await store.setPendingBrief("lead1", { ...store.pendingBrief("lead1")!, confirmedBy: "panel" });
+    expect((await shim("lead1", "kickoff", { userConfirmation: "confirmed in panel" })).isError).toBe(false);
+    const [writer, checker] = fake.launched.map((entry) => entry.terminalId);
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "working", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    fake.sent = [];
+    return { id: store.leadRun("lead1", true)!.id, writer: writer!, checker: checker! };
+  };
+  const toLead = () => fake.sent.filter((entry) => entry.terminalId === "lead1").map((entry) => entry.text);
+
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  /** The lead got both questions, each once. */
+  const expectBoth = async (id: string) => {
+    await vi.waitFor(() => expect(store.get(id)!.leadInboxSeq).toBe(store.get(id)!.posts.at(-1)!.seq), { timeout: 10_000 });
+    const texts = toLead().join("\n");
+    expect(texts.split("Which format?")).toHaveLength(2);
+    expect(texts.split("Which folder?")).toHaveLength(2);
+  };
+
+  it("sends every post at the lead's turn end when no notice went in before it", async () => {
+    const { id, writer, checker } = await busyRun();
+    await Promise.all([post(writer, "Which format?"), pause(300).then(() => post(checker, "Which folder?"))]);
+    expect(toLead()).toEqual([]);
+    fake.idle("lead1");
+    await advance(id);
+    await expectBoth(id);
+  }, 30_000);
+
+  it("keeps a post whose notice was given up while a newer one was still being tried", async () => {
+    const { id, writer, checker } = await busyRun();
+    // The first post is tried for 3 s, the second from 2 s on; the lead's turn ends in between the two giving up.
+    const posts = [post(writer, "Which format?"), pause(2000).then(() => post(checker, "Which folder?"))];
+    await pause(3500);
+    fake.idle("lead1");
+    await Promise.all(posts);
+    await expectBoth(id);
+  }, 30_000);
 });
 
 describe("a team that auto-approves briefs", () => {
@@ -2193,6 +2243,60 @@ describe("MR B launch hook flags, prompt flags, and TTL", () => {
     await store.addLaunch({ id: "L0000B003", kind: "member", prompt: "stale", systemPrompt: "", createdAt: expiredAt });
     expect(store.launch("L0000B003")).toBeUndefined();
     expect(store.takeLaunch("L0000B003")).toBeUndefined();
+  });
+});
+
+describe("showing an agent in Orca (#90)", () => {
+  const chat = "structured-agent-session-39ac2af6";
+  /** The api over a host that records its calls and fails those named, and a CLI that fails like Orca's for a stale handle. */
+  const focusApi = (failing: string[] = []) => {
+    const calls: [string, unknown][] = [];
+    const host: OrcaWorker = {
+      ...worker,
+      host: {
+        has: () => true,
+        call: async <T,>(method: string, params?: unknown) => {
+          calls.push([method, params]);
+          if (failing.includes(method)) throw new Error("terminal_handle_stale");
+          return {} as T;
+        },
+      },
+    };
+    const adapter = new OrcaAdapter(host);
+    const cli = vi.spyOn(adapter, "runCli").mockRejectedValue(new Error("terminal_handle_stale"));
+    return { calls, cli, api: createApi({ adapter, store, settings: async () => ({ language: "auto", directive: true, defaultTeam: "", plannerAgent: "", plannerModel: "" }), locale: () => "en", problems: () => [] }) };
+  };
+  const member = (terminalId: string) => store.setMember({ terminalId, leadTerminalId: "lead1", role: "writer", agent: "opencode2", title: "writer 2", createdAt: new Date().toISOString() });
+
+  it("opens a chat's workspace, which is all Orca offers for a chat, and names its tab", async () => {
+    await store.setLead({ ...lead("team"), workspaceId: "repo1::/work/app" });
+    await member(chat);
+    const { api, calls, cli } = focusApi(["terminal.focus"]);
+    expect(await api.focus({ terminalId: chat })).toEqual({ ok: true, shown: "workspace", title: "writer 2" });
+    expect(calls).toEqual([["workspace.open", { workspaceId: "repo1::/work/app" }]]);
+    expect(cli).not.toHaveBeenCalled();
+  });
+
+  it("opens the workspace of a chat that leads", async () => {
+    await store.setLead({ ...lead("team"), terminalId: chat, workspaceId: "wt2:abc" });
+    const { api, calls } = focusApi();
+    expect(await api.focus({ terminalId: chat })).toEqual({ ok: true, shown: "workspace" });
+    expect(calls).toEqual([["workspace.open", { workspaceId: "identity:wt2:abc" }]]);
+  });
+
+  it("says why nothing came up", async () => {
+    await store.setLead(lead("team"));
+    await member("term_1");
+    expect(await focusApi(["terminal.focus"]).api.focus({ terminalId: "term_1" })).toEqual({ ok: false, shown: null, title: "writer 2", error: "terminal_handle_stale" });
+    expect(await focusApi().api.focus({ terminalId: "structured-agent-session-unknown" })).toMatchObject({ ok: false, error: "the chat's workspace is unknown" });
+  });
+
+  it("focuses a terminal as before", async () => {
+    await store.setLead(lead("team"));
+    await member("term_1");
+    const { api, calls } = focusApi();
+    expect(await api.focus({ terminalId: "term_1" })).toEqual({ ok: true, shown: "agent", title: "writer 2" });
+    expect(calls).toEqual([["terminal.focus", { terminalId: "term_1" }]]);
   });
 });
 

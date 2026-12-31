@@ -307,7 +307,8 @@ export function normalizeRun(run: Run): Run {
     language: run.language ?? "en",
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
-    leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
+    // No notice is on its way when a run is read from disk: one that was when the worker stopped goes out again (#89).
+    leadMailNotified: run.leadInboxSeq ?? 0,
     leadCollectedAt: run.leadCollectedAt ?? "",
     events: Array.isArray(run.events) ? run.events : [],
     batches: Array.isArray(run.batches) ? run.batches : [],
@@ -966,9 +967,17 @@ export function leadInbox(run: Run): BoardPost[] {
 }
 
 /** Text for unread messages, appended to a tool result so mail reaches a member mid-turn without interrupting it. */
-export function inboxText(posts: readonly BoardPost[], lang: PromptLanguage = "en"): string {
+export function previewPost(post: BoardPost, lang: PromptLanguage, target: "read" | "board"): BoardPost {
+  if (post.author === "lead" || !["finding", "update"].includes(post.kind) || post.text.length <= 2000) return post;
+  const warning = inLanguage(lang, "Preview only. Read relevant evidence through END before acting or reviewing",
+    "仅预览。行动或评审前须按页读完相关原文至 END", "僅預覽。行動或評審前須按頁讀完相關原文至 END");
+  return { ...post, text: post.text.slice(0, 400) + "\n…\n" + post.text.slice(-180) +
+    `\n[${warning}] agent-team ${target} '{"post":${post.seq}}'` };
+}
+
+export function inboxText(posts: readonly BoardPost[], lang: PromptLanguage = "en", target?: "read" | "board"): string {
   if (!posts.length) return "";
-  return [WORDS[lang].inbox(posts.length), ...posts.map((post) => postLine(post, lang))].join("\n");
+  return [WORDS[lang].inbox(posts.length), ...posts.map((post) => postLine(target ? previewPost(post, lang, target) : post, lang))].join("\n");
 }
 
 export function markInbox(run: Run, agentId: string | "lead", seq: number, now: string): Run {

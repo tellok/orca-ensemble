@@ -50,3 +50,37 @@ it("prioritizes ownership and preserves blocked work and a path to full history"
   expect(preview).toContain('"since":0');
   expect(JSON.stringify(r)).toEqual(before);
 });
+
+import { deltaStatus, postPage } from "../src/shared/delta";
+import { inboxText } from "../src/shared/collab";
+
+it("pages long findings without losing evidence or changing the source", () => {
+  const text = "A😀" + "x".repeat(25000) + "FAIL";
+  const { run, post } = addPost(sample(), {author:"api", agentId:"a", kind:"finding", to:["all"], text, files:["a.ts"]}, now);
+  for (const lang of ["zh","zh-Hant","en"] as const) {
+    expect(inboxText([post], lang, "board")).toContain('agent-team board \'{"post":1}\'');
+    expect(recentBoard(run, lang)).toContain('agent-team read \'{"post":1}\'');
+    expect(inboxText([post], lang, "read").length).toBeLessThan(1000);
+    expect(inboxText([{...post, kind:"question"}], lang,"read")).toContain(text);
+    expect(inboxText([{...post, author:"lead"}], lang,"read")).toContain(text);
+  }
+  expect(postPage(run,1,0,2)).toContain('A😀');
+  expect(postPage(run,1,0,2)).toContain('"offset":3');
+  expect(postPage(run,1,25003)).toContain("FAIL");
+  expect(postPage(run,2)).toBeUndefined();
+  expect(post.text).toBe(text);
+});
+
+it("returns incremental events with a bounded, run-specific cursor", () => {
+  const r = sample();
+  r.eventSeq = 24;
+  r.events = Array.from({length:20}, (_,i) => ({seq:i+5,component:"board",action:"post",direction:"in",from:"lead",to:[],subject:"#1",note:"PRIVATE",at:now,count:1}));
+  const original = JSON.stringify(r);
+  expect(JSON.parse(deltaStatus(r,0)).reset).toBe(true);
+  expect(JSON.parse(deltaStatus(r,5,"other")).reset).toBe(true);
+  expect(JSON.parse(deltaStatus(r,4))).toMatchObject({cursor:16,more:true});
+  expect(JSON.parse(deltaStatus(r,16))).toMatchObject({cursor:24,more:false});
+  expect(JSON.parse(deltaStatus(r,24)).events).toEqual([]);
+  expect(deltaStatus(r,4)).not.toContain("PRIVATE");
+  expect(JSON.stringify(r)).toBe(original);
+});

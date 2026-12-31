@@ -337,7 +337,7 @@ export function teamRoundPrompt(run: Run, since: number): string {
 export function mentionPrompt(run: Run, posts: readonly BoardPost[]): string {
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}:`,
-    inboxText(posts),
+    inboxText(posts, "en", run.mode === "team" ? "read" : undefined),
     "",
     `Act on what concerns your part. Answer questions with \`${M.post}\` (kind "answer", to the author). Take a ready task if one is yours (\`${M.task}\`), otherwise post "done" with what changed and end your turn.`,
   ].join("\n");
@@ -371,7 +371,7 @@ export function leadNoticePrompt(run: Run): string {
 /** Tells an idle lead what came in while it wasn't waiting: posts addressed to it, and members that wait for the user. */
 export function leadAttentionPrompt(run: Run, mail: readonly BoardPost[], attention: readonly RunMember[]): string {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} Run ${run.id} "${run.title}" needs you.`];
-  if (mail.length) lines.push("", inboxText(mail, "en"), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
+  if (mail.length) lines.push("", inboxText(mail, "en", run.mode === "team" ? "board" : undefined), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
   if (attention.length) lines.push("", `Waiting for the user (a permission prompt in their terminal or chat): ${attention.map((member) => `${member.title} (${member.role})`).join(", ")}. Tell the user which member needs them; it carries on once they answer.`);
   lines.push("", "Then end your turn: the plugin messages you again when the run needs you.");
   return lines.join("\n");

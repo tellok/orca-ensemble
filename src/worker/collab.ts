@@ -1,3 +1,4 @@
+import { deltaStatus, postPage } from "../shared/delta";
 import { workerTeam } from "./worker-goal";
 import { focusBoard, recentBoard } from "../shared/focus";
 // The team on Orca: lead and members are agent CLIs in Orca terminals; they reach the plugin through `agent-team`
@@ -709,8 +710,14 @@ type Action =
   | { kind: "round"; run: Run }
   | { kind: "remind"; run: Run; owed: { agentId: string; round: boolean; taskIds: string[]; dispatchedAt: string }[] }
   | { kind: "handoff"; handoffs: { seq: number; handoff: Handoff }[] }
-  | { kind: "tell"; mail: number; previousMail: number; attention: { agentId: string; told: string; previous: string }[] }
+  | { kind: "tell"; mail: number; attention: { agentId: string; told: string; previous: string }[] }
   | { kind: "notify"; round: number; previous: number };
+
+/**
+ * Runs whose lead is being told something right now, and whether more came up for it meanwhile. One notice goes out at a
+ * time: with two, the later one took the posts of the first as told and marked them read though they never went in (#89).
+ */
+const telling = new Map<string, { more: boolean }>();
 
 /**
  * After a change: staff roles that have work, hand open tasks to idle members, tell the lead about plans waiting for it,
@@ -784,14 +791,21 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
       return started;
     }
     if (step.kind === "tell-lead") {
+      // The notice on its way doesn't have this yet: it is told once that one went in or was given back.
+      const underway = telling.get(runId);
+      if (underway) {
+        underway.more = true;
+        return current;
+      }
       // Marked as told before sending, so two callers never send it twice; given back below when it isn't sent.
       const attention = step.attention.map((agentId) => {
         const member = memberOf(current, agentId)!;
         return { agentId, told: member.dispatchedAt, previous: member.attentionTold };
       });
-      action = { kind: "tell", mail: step.mail, previousMail: current.leadMailNotified, attention };
+      action = { kind: "tell", mail: step.mail, attention };
       let next: Run = step.mail ? { ...current, leadMailNotified: Math.max(current.leadMailNotified, step.mail) } : current;
       for (const entry of attention) next = updateMember(next, entry.agentId, { attentionTold: entry.told }, now());
+      telling.set(runId, { more: false });
       return next;
     }
     if ((probed === "done" || probed === "waiting") && current.continuation && !isStaffing(runId) && store.leadRun(current.leadAgentId, true)?.id === runId) {
@@ -877,20 +891,28 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
     return;
   }
   if (taken.kind === "tell") {
-    const run = store.get(runId)!;
-    const mail = leadInbox(run).filter((post) => post.seq > Math.max(taken.previousMail, run.leadInboxSeq) && post.seq <= taken.mail);
-    const attention = taken.attention.map((entry) => memberOf(run, entry.agentId)).filter((member): member is RunMember => !!member);
-    const sent = mail.length || attention.length ? await sendWhenIdle(run.leadAgentId, promptsFor(run.language).leadAttentionPrompt(run, mail, attention), 4).catch(() => false) : true;
-    if (sent) {
-      await store.mutate(runId, (current) => (mail.length ? markInbox(current, "lead", mail.at(-1)!.seq, now()) : current));
-      if (mail.length || attention.length) await store.log(runId, [{ component: run.mode === "delegation" ? "reports" : "board", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: mail.length ? `#${mail.at(-1)!.seq}` : "attention", note: excerpt([...mail.map((post) => post.text), ...attention.map((member) => `${member.title}: needs the user`)].join(" · "), 140) }]);
-    } else {
-      // The lead is busy: give the notice back, so its turn end or the sweep sends it (mail also rides its command output).
-      await store.mutate(runId, (current) => {
-        let back: Run = current.leadMailNotified === taken.mail ? { ...current, leadMailNotified: taken.previousMail } : current;
-        for (const entry of taken.attention) if (memberOf(back, entry.agentId)?.attentionTold === entry.told) back = updateMember(back, entry.agentId, { attentionTold: entry.previous }, now());
-        return back;
-      });
+    try {
+      const run = store.get(runId)!;
+      // Everything the lead hasn't been given, not only what is new since the last notice: that one may not have gone in.
+      const mail = leadInbox(run).filter((post) => post.seq <= taken.mail);
+      const attention = taken.attention.map((entry) => memberOf(run, entry.agentId)).filter((member): member is RunMember => !!member);
+      const sent = mail.length || attention.length ? await sendWhenIdle(run.leadAgentId, promptsFor(run.language).leadAttentionPrompt(run, mail, attention), 4).catch(() => false) : true;
+      if (sent) {
+        await store.mutate(runId, (current) => (mail.length ? markInbox(current, "lead", mail.at(-1)!.seq, now()) : current));
+        if (mail.length || attention.length) await store.log(runId, [{ component: run.mode === "delegation" ? "reports" : "board", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: mail.length ? `#${mail.at(-1)!.seq}` : "attention", note: excerpt([...mail.map((post) => post.text), ...attention.map((member) => `${member.title}: needs the user`)].join(" · "), 140) }]);
+      } else {
+        // The lead is busy: give the notice back, so its turn end or the sweep sends it (mail also rides its command output).
+        await store.mutate(runId, (current) => {
+          let back: Run = { ...current, leadMailNotified: current.leadInboxSeq };
+          for (const entry of taken.attention) if (memberOf(back, entry.agentId)?.attentionTold === entry.told) back = updateMember(back, entry.agentId, { attentionTold: entry.previous }, now());
+          return back;
+        });
+      }
+    } finally {
+      const { more } = telling.get(runId)!;
+      telling.delete(runId);
+      // Not awaited: the caller is often a member's command, which has nothing to do with what came up meanwhile.
+      if (more) void advance(runId).catch((error) => console.error(`[ensemble] telling the lead of ${runId}`, error));
     }
     return;
   }
@@ -1314,7 +1336,7 @@ async function withLeadMail(leadId: string, result: Result, lang: PromptLanguage
   if (!mail.length && !plans.length) return result;
   if (mail.length) await store.mutate(run.id, (current) => markInbox(current, "lead", mail.at(-1)!.seq, now()));
   const extra = [
-    inboxText(mail, lang),
+    inboxText(mail, lang, run.mode === "team" ? "board" : undefined),
     plans.length
       ? `${inLanguage(lang, `📝 Plans waiting for your approval (${LEAD_TOOLS.tasks}, review):`, `📝 等你审批的计划（${LEAD_TOOLS.tasks}，review）：`, `📝 等你審核的計畫（${LEAD_TOOLS.tasks}，review）：`)}\n${plans.map((task) => `- ${task.id} "${task.title}" ${inLanguage(lang, "by", "提交者", "提交者")} ${task.ownerTitle}: ${excerpt(task.plan!.text, 400)}`).join("\n")}`
       : "",
@@ -1336,7 +1358,7 @@ async function withMail(runId: string, agentId: string, result: Result): Promise
   });
   const P = promptsFor(run.language);
   const heading = inLanguage(run.language, "🧾 The lead decided on your plans:", "🧾 协调器对你的计划作出了决定：", "🧾 協調者對你的計畫作出了決定：");
-  const extra = [inboxText(mail, run.language), verdicts.length ? `${heading}\n${verdicts.map((task) => `- ${P.verdictLine(task)}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+  const extra = [inboxText(mail, run.language, run.mode === "team" ? "read" : undefined), verdicts.length ? `${heading}\n${verdicts.map((task) => `- ${P.verdictLine(task)}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
   return { ...result, text: `${result.text ?? ""}\n\n${extra}` };
 }
 
@@ -1579,10 +1601,15 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
       "团队的角色和候选成员、本会话的协作模式（团队、委派、自动或无）、你建的角色以及进行中的运行。处理每个需求前先调用它。",
       "團隊的角色和候選成員、本工作階段的協作模式（團隊、委派、自動或無）、你建的角色以及進行中的執行。處理每個需求前先呼叫它。",
     ),
-    input: z.object({}),
-    async execute(_input, { agent }) {
+    input: z.object({
+      view: z.enum(["delta", "full"]).optional().describe("delta: read-only summary, pass back runId and cursor for subsequent changes"),
+      cursor: z.number().int().nonnegative().optional(),
+      runId: z.string().optional(),
+    }),
+    async execute({ view, cursor, runId }, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
+      if (view === "delta") return ok(run ? deltaStatus(run, cursor, runId) : '{"runId":null}');
       const source = ctx.locked
         ? tr(" (auto settled on it; locked for this session)", "（自动模式已确定，本会话锁定）", "（自動模式已確定，本工作階段鎖定）")
         : ctx.override ? tr(` (switched by the user for this session; the team file says ${ctx.team.mode})`, `（用户为本会话切换；团队文件设置为 ${modeName(ctx.team.mode)}）`, `（使用者為本工作階段切換；團隊檔案設定為 ${modeName(ctx.team.mode)}）`) : tr(" (from the team file)", "（来自团队文件）", "（來自團隊檔案）");
@@ -1591,6 +1618,9 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
         tr(`Mode: ${ctx.effective}${source}.`, `模式：${modeName(ctx.effective)}${source}。`, `模式：${modeName(ctx.effective)}${source}。`),
         MODE_HINT[ctx.effective],
         "",
+        tr("After initial setup use events, not polling. For changes use", "首次配置后等事件，勿轮询。查增量用", "首次設定後等事件，勿輪詢。查增量用") +
+          ` agent-team status '{"view":"delta"}' → runId + cursor (reset: full status, unread: board). ` +
+          tr("Post a summary and evidence path. Read relevant material before review.", "长文发摘要和证据路径，评审前查相关全文。", "長文發摘要和證據路徑，評審前查相關全文。"),
         rosterText(ctx),
         "",
         run ? runSummary(run) : tr("No run yet.", "还没有运行。", "還沒有執行。"),
@@ -2252,13 +2282,20 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
     title: tr("Read the team board", "读取团队黑板", "讀取團隊黑板"),
     description: tr("Team mode: read the shared board of the current team run: the task board, the brief and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "团队模式：读取当前团队运行的共享黑板：任务板、需求简报和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。", "團隊模式：讀取目前團隊執行的共享黑板：任務看板、需求簡報和每個成員的貼文。給出 task 時讀取單個任務的全文：說明、完整結果、計畫和退回意見。"),
     input: z.object({
+      post: z.number().int().positive().optional().describe("Read one post by number; follow offset to END"),
+      offset: z.number().int().nonnegative().optional(),
+      limit: z.number().int().min(1).max(8000).optional(),
       since: z.number().int().min(0).optional().describe(tr("Only posts after this number", "只读取这个编号之后的帖子", "只讀取這個編號之後的貼文")),
       task: z.string().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板", "任務編號，例如 T1：只顯示這個任務的全文，不顯示黑板")),
     }),
-    async execute({ since, task }, { agent }) {
+    async execute({ post, offset, limit, since, task }, { agent }) {
       await leadContext(agent);
       const run = leadTeamRun(agent.id);
       if (!run) return fail(tr("There is no team run.", "没有团队运行。", "沒有團隊執行。"));
+      if (post !== undefined) {
+        const page = postPage(run, post, offset, limit);
+        return page === undefined ? fail("Unknown post or offset") : ok(page);
+      }
       if (task) return leadMail(agent.id, oneTask(run, task));
       const page = boardPage(run, since ?? 0, BOARD_LIMIT);
       await store.mutate(run.id, (current) => ({ ...current, leadReadSeq: Math.max(current.leadReadSeq, page.lastSeq) }));
@@ -2321,11 +2358,14 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
     title: tr("Read the team board", "读取团队黑板", "讀取團隊黑板"),
     description: tr("Read your team run's shared board: the brief the user agreed, the task board, claimed files and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "读取你所在团队运行的共享黑板：用户确认的需求简报、任务板、已认领的文件和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。", "讀取你所在團隊執行的共享黑板：使用者確認的需求簡報、任務看板、已認領的檔案和每個成員的貼文。給出 task 時讀取單個任務的全文：說明、完整結果、計畫和退回意見。"),
     input: z.object({
+      post: z.number().int().positive().optional().describe("Read one post by number; follow offset to END"),
+      offset: z.number().int().nonnegative().optional(),
+      limit: z.number().int().min(1).max(8000).optional(),
       view: z.enum(["focus", "full", "goal"]).optional().describe(tr("goal: full team policy, focus: own work and dependencies, full: all tasks (default).", "goal 团队规则全文，focus 仅本人任务及依赖，full 全板（默认）。", "goal 團隊規則全文，focus 僅本人任務及依賴，full 全板（預設）。")),
       since: z.number().int().min(0).optional().describe(tr("Only posts after this number; all posts and the brief when omitted", "只读取这个编号之后的帖子；不填则读取全部帖子和简报", "只讀取這個編號之後的貼文；不填則讀取全部貼文和簡報")),
       task: z.string().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板", "任務編號，例如 T1：只顯示這個任務的全文，不顯示黑板")),
     }),
-    async execute({ since, task, view }, { agent }) {
+    async execute({ post, offset, limit, since, task, view }, { agent }) {
       await store.load();
       if (view === "goal") {
         const run = store.memberRun(agent.id);
@@ -2336,6 +2376,10 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
       const found = await memberTeamRun(agent.id);
       if (!found) return fail(notInTeam);
       const { run, member } = found;
+      if (post !== undefined) {
+        const page = postPage(run, post, offset, limit);
+        return page === undefined ? fail("Unknown post or offset") : ok(page);
+      }
       if (task) return withMail(run.id, agent.id, oneTask(run, task));
       const claims = run.claims.length ? `\n\n${tr("Claimed paths", "已认领的路径", "已認領的路徑")}: ${run.claims.map((claim) => `${claim.path || "."} (${claim.role})`).join(", ")}` : "";
       const focused = view === "focus" && run.mode === "team";
@@ -2779,7 +2823,7 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
     const result = await asCaller(caller, () => asActor(actor, () => tool.execute(parsed.data, { agent: { id: terminalId, workspaceId: request.workspaceId }, signal: controller.signal })));
     let text = result.text ?? "";
     // The lead's standing instructions, once per session (agents without a system prompt get them only this way).
-    if (lead && tool.name === LEAD_TOOLS.status && (!shown.has(terminalId) || (request.input as { instructions?: unknown })?.instructions === true)) {
+    if (lead && tool.name === LEAD_TOOLS.status && (request.input as { view?: unknown })?.view !== "delta" && (!shown.has(terminalId) || (request.input as { instructions?: unknown })?.instructions === true)) {
       shown.add(terminalId);
       const ctx = await leadContext({ id: terminalId });
       text = `${promptsFor(lang).orchestratorPrompt(ctx.team, ctx.file)}\n\n---\n\n${text}`;

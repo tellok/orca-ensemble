@@ -347,7 +347,7 @@ export function teamRoundPrompt(run: Run, since: number): string {
 export function mentionPrompt(run: Run, posts: readonly BoardPost[]): string {
   return [
     `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}：`,
-    inboxText(posts, "zh"),
+    inboxText(posts, "zh", run.mode === "team" ? "read" : undefined),
     "",
     `处理与你负责部分相关的内容。用 \`${M.post}\` 回答问题（kind "answer"，to 设为提问者）。如果有给你的就绪任务就接下（\`${M.task}\`），否则发一条 "done" 帖子说明有什么变化，然后结束你的回合。`,
   ].join("\n");
@@ -382,7 +382,7 @@ export function leadNoticePrompt(run: Run): string {
 /** Tells an idle lead what came in while it wasn't waiting: posts addressed to it, and members that wait for the user. */
 export function leadAttentionPrompt(run: Run, mail: readonly BoardPost[], attention: readonly RunMember[]): string {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} 运行 ${run.id}「${run.title}」需要你处理。`];
-  if (mail.length) lines.push("", inboxText(mail, "zh"), "", `用 \`${T.broadcast}\` 或 \`${T.send}\` 回复；如果涉及需求变更，先问用户。请用简体中文回复。`);
+  if (mail.length) lines.push("", inboxText(mail, "zh", run.mode === "team" ? "board" : undefined), "", `用 \`${T.broadcast}\` 或 \`${T.send}\` 回复；如果涉及需求变更，先问用户。请用简体中文回复。`);
   if (attention.length) lines.push("", `等待用户处理（在其终端或会话中的权限请求）：${attention.map((member) => `${member.title}（${member.role}）`).join("、")}。告诉用户是哪个成员需要他处理；用户回应后它会继续。`);
   lines.push("", "然后结束你的回合：运行需要你时插件会再给你发消息。");
   return lines.join("\n");

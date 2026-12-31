@@ -1,3 +1,4 @@
+import { deltaStatus } from "../shared/delta";
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
 import { chmodSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Server } from "node:net";
@@ -202,7 +203,11 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   // ----- The agents' `agent-team` command
   const serve = (request: ShimRequest, caller: Caller | null) => {
     // `orca-ensemble`, from any shell: the panel's actions, for other agents and people.
-    if (request.client) return handleClient(request, { setContinuation, api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { delta: async (id, cursor) => {
+      await store.load();
+      const run = store.get(id);
+      return run ? deltaStatus(run, cursor, id) : undefined;
+    }, setContinuation, api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };

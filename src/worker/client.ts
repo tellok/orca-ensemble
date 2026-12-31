@@ -13,6 +13,7 @@ export const CLIENT_BIN = "orca-ensemble";
 
 /** What the client handler needs: the panel API, the lead's last words, and a way to type into its terminal. */
 export interface ClientDeps {
+  delta?(id: string, cursor?: number): Promise<string | undefined>;
   setContinuation?(lead: string, run: string, enabled: boolean | "decisions"): Promise<boolean>;
   api: Api;
   lastReply(terminalId: string): Promise<string | null>;
@@ -80,6 +81,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team
       --worktree <name>           run in a new worktree of the project instead of <path> itself
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
+  ${CLIENT_BIN} delta <run> [cursor]            Read-only counters and new events, without waking agents
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
                                                  a brief waits for confirmation, or it needs a permission
@@ -390,6 +392,12 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       }
     }
 
+    case "delta": {
+      const [id, raw] = words;
+      if (!id || (raw !== undefined && !/^\d+$/.test(raw))) return fail("Expected delta <run> [cursor]");
+      const snapshot = await deps.delta?.(id, raw === undefined ? undefined : Number(raw));
+      return snapshot ? ok([snapshot], JSON.parse(snapshot)) : fail("Unknown run");
+    }
     case "status": {
       const found = await lead(words[0]);
       if (typeof found === "string") return fail(found);

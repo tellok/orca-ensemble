@@ -5,18 +5,6 @@ var __export = (target, all) => {
     __defProp(target, name2, { get: all[name2], enumerable: true });
 };
 
-// src/worker/main.ts
-import { chmodSync as chmodSync3, realpathSync as realpathSync2, unlinkSync as unlinkSync3 } from "node:fs";
-import { createServer } from "node:net";
-import { homedir as homedir6 } from "node:os";
-import { dirname as dirname4, join as join11 } from "node:path";
-import { fileURLToPath } from "node:url";
-
-// src/shared/json.ts
-function toJson(value) {
-  return value === void 0 ? value : JSON.parse(JSON.stringify(value));
-}
-
 // src/shared/modes.ts
 var COLLAB_MODES = ["team", "delegation", "swarm"];
 var TEAM_MODES = ["auto", ...COLLAB_MODES, "none"];
@@ -95,273 +83,6 @@ function inLanguage(lang, en, zh, zhHant) {
   return lang === "zh" ? zh : lang === "zh-Hant" ? zhHant : en;
 }
 
-// src/shared/paths.ts
-import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, posix, win32 } from "node:path";
-function rootKey(pluginRoot2) {
-  return createHash("sha256").update(pluginRoot2).digest("hex").slice(0, 12);
-}
-function folderKey(pluginRoot2, os) {
-  return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
-}
-var SOCKET_MAX = 100;
-function socketPath(pluginRoot2, os = process.platform, home2 = homedir(), uid = process.getuid?.()) {
-  const key2 = folderKey(pluginRoot2, os);
-  if (os === "win32") return `\\\\.\\pipe\\orca-ensemble-${key2}`;
-  const own2 = posix.join(home2, ".orca-ensemble", `${key2}.sock`);
-  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-ensemble-${uid ?? "user"}/${key2}.sock`;
-}
-function socketOwner(path, uid = process.getuid?.()) {
-  if (path.startsWith("\\\\")) return "own";
-  try {
-    const stat2 = lstatSync(path);
-    if (!stat2.isSocket()) return "none";
-    return uid === void 0 || stat2.uid === uid ? "own" : "foreign";
-  } catch {
-    return "none";
-  }
-}
-function connectionDenied(error2) {
-  return error2?.code === "EPERM" || error2?.code === "EACCES";
-}
-function orcaCliName(os = process.platform) {
-  return os === "win32" ? "orca.exe" : "orca";
-}
-function commandLineTooLong(error2, os = process.platform) {
-  return os === "win32" && error2?.code === "ENAMETOOLONG" ? "The prompt is too long for a Windows command line (about 32,000 characters at most); shorten it." : null;
-}
-function baseName(path, os = process.platform) {
-  if (os === "win32") return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
-  return path.split("/").pop() ?? "";
-}
-function workspaceParts(workspaceId) {
-  if (!workspaceId) return { projectId: null, path: null };
-  const at = workspaceId.indexOf("::");
-  if (at < 0) return { projectId: null, path: null };
-  const path = workspaceId.slice(at + 2).replace(/::workspace:[0-9a-f-]{36}$/, "");
-  return { projectId: workspaceId.slice(0, at), path };
-}
-function isWslPath(path) {
-  return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
-}
-function isWindowsPath(path) {
-  return /^[A-Za-z]:[\\/]|^\\\\/.test(path);
-}
-var VERSION_FOLDER = /^[0-9a-f]{64}$/;
-function versionsFolder(pluginRoot2, os = process.platform) {
-  const path = os === "win32" ? win32 : posix;
-  return VERSION_FOLDER.test(path.basename(pluginRoot2)) ? path.dirname(pluginRoot2) : null;
-}
-function otherVersions(pluginRoot2, os = process.platform) {
-  const parent = versionsFolder(pluginRoot2, os);
-  if (!parent) return [];
-  const path = os === "win32" ? win32 : posix;
-  try {
-    return readdirSync(parent).filter((name2) => VERSION_FOLDER.test(name2)).map((name2) => path.join(parent, name2)).filter((root) => root !== pluginRoot2);
-  } catch {
-    return [];
-  }
-}
-function dataDir(pluginRoot2, os = process.platform) {
-  return join(homedir(), ".orca-ensemble", folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
-}
-function versionDataDir(pluginRoot2, os = process.platform) {
-  return join(homedir(), ".orca-ensemble", folderKey(pluginRoot2, os));
-}
-function currentFile(home2 = homedir()) {
-  return join(home2, ".orca-ensemble", "current.json");
-}
-var ENV = {
-  socket: "AGENT_TEAM_SOCKET",
-  bin: "AGENT_TEAM_BIN",
-  node: "AGENT_TEAM_NODE"
-};
-
-// src/worker/adapter.ts
-import { execFile as execFile2, execFileSync } from "node:child_process";
-import { existsSync as existsSync3 } from "node:fs";
-import { homedir as homedir2, platform } from "node:os";
-import { delimiter, dirname, isAbsolute, join as join3, posix as posix3, win32 as win323 } from "node:path";
-
-// src/shared/agents.ts
-var SURFACES = ["chat", "terminal"];
-var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
-var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
-var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["hermes"]);
-var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
-var AGENT_COMMANDS = {
-  antigravity: "agy",
-  "claude-agent-teams": "claude",
-  cursor: "cursor-agent",
-  dsh: "dsh-tui",
-  kiro: "kiro-cli",
-  "qwen-code": "qwen"
-};
-var agentCommand = (agent) => AGENT_COMMANDS[agent] ?? agent;
-var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "antigravity", "dsh"]);
-function surfaceOf(runtime) {
-  const agent = runtime.agent.trim();
-  if (agent === "opencode2" && runtime.openCodeAgent?.trim()) return "terminal";
-  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
-  if (runtime.surface === "chat") return "chat";
-  if (!canChat(agent)) return "terminal";
-  return runtime.surface ?? "chat";
-}
-var CHAT_HANDLE_PREFIX = "structured-agent-session-";
-var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
-var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
-function chatHandleFromPaneKey(paneKey) {
-  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
-  const at = paneKey.indexOf(":");
-  return at < 0 ? paneKey : paneKey.slice(0, at);
-}
-var CLI_MODEL_FLAGS = {
-  pi: { model: "--model", effort: "--thinking" },
-  claude: { model: "--model", effort: "--effort" },
-  codex: { model: "--model" }
-};
-function cliModelArgs(agent, model, effort, existing = []) {
-  const flags = CLI_MODEL_FLAGS[agent.trim()];
-  if (!flags || !model) return null;
-  const has = (flag) => existing.some((word) => word === flag || flag === "--model" && (word === "-m" || word.startsWith("-m=")) || word.startsWith(`${flag}=`));
-  const args = [];
-  if (!has(flags.model)) args.push(flags.model, model);
-  if (effort && flags.effort && !has(flags.effort)) args.push(flags.effort, effort);
-  return args.length ? args : null;
-}
-var FULL_ACCESS_ARGS = {
-  claude: "--dangerously-skip-permissions",
-  codebuddy: "--dangerously-skip-permissions",
-  codex: "--dangerously-bypass-approvals-and-sandbox",
-  gemini: "--yolo",
-  cursor: "--yolo",
-  kimi: "--auto",
-  opencode: "--auto",
-  opencode2: "--auto",
-  antigravity: "--dangerously-skip-permissions",
-  zcode: "--mode yolo",
-  "qwen-code": "--approval-mode yolo",
-  droid: "--auto high",
-  grok: "--permission-mode bypassPermissions",
-  kiro: "--trust-all-tools",
-  hermes: "--yolo",
-  copilot: "--yolo"
-};
-var AUTO_ARGS = {
-  claude: "--permission-mode auto",
-  codex: "--approve-for-me"
-};
-var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
-var indexOfRun = (words, run, text2) => words.findIndex((_, at) => run.every((word, k) => at + k < words.length && text2(words[at + k]) === word));
-var PLAIN = { text: (word) => word, make: (text2) => text2 };
-function withFullAccess(agent, words, before, kind = PLAIN) {
-  const full = FULL_ACCESS_ARGS[agent.trim()];
-  if (!full) return { words: [...words], added: 0 };
-  const yolo = wordsOf(full);
-  if (indexOfRun(words, yolo, kind.text) >= 0) return { words: [...words], added: 0 };
-  let next = [...words];
-  let at = before;
-  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
-  const autoAt = auto.length ? indexOfRun(next, auto, kind.text) : -1;
-  if (autoAt > 0) {
-    next.splice(autoAt, auto.length);
-    if (autoAt < at) at -= auto.length;
-  }
-  next = [...next.slice(0, at), ...yolo.map(kind.make), ...next.slice(at)];
-  return { words: next, added: next.length - words.length };
-}
-function parsePiModels(output) {
-  const models = [];
-  for (const line of output.split("\n")) {
-    const columns = line.trim().split(/\s{2,}/);
-    if (columns.length < 2 || columns[0] === "provider") continue;
-    const [provider, model] = columns;
-    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
-    models.push(`${provider}/${model}`);
-  }
-  return [...new Set(models)];
-}
-function parseOmpModels(output) {
-  let catalog;
-  try {
-    catalog = JSON.parse(output);
-  } catch {
-    return null;
-  }
-  const rows = catalog?.models;
-  if (!Array.isArray(rows)) return null;
-  const selectors = /* @__PURE__ */ new Set();
-  for (const row of rows) {
-    const selector = row?.selector;
-    if (typeof selector === "string" && selector.trim()) selectors.add(selector.trim());
-  }
-  return [...selectors];
-}
-function resolvePiModel(model, known) {
-  const wanted = model.trim();
-  if (!known.length) return { ok: true, model: wanted };
-  const lower = wanted.toLowerCase();
-  const exact = known.find((entry) => entry.toLowerCase() === lower);
-  if (exact) return { ok: true, model: exact };
-  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
-  if (byId.length === 1) return { ok: true, model: byId[0] };
-  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
-  if (wanted.includes("/")) return { ok: true, model: wanted };
-  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
-  return { ok: false, error: "unknown", matches: near };
-}
-
-// src/worker/caller.ts
-import { AsyncLocalStorage } from "node:async_hooks";
-var callers = new AsyncLocalStorage();
-function asCaller(caller, work) {
-  return caller ? callers.run(caller, work) : work();
-}
-function currentCaller() {
-  return callers.getStore() ?? null;
-}
-function callerIs(handle) {
-  const caller = currentCaller();
-  return caller && handle && caller.handle === handle ? caller : null;
-}
-
-// src/worker/hooks.ts
-import { execFile } from "node:child_process";
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import { posix as posix2, win32 as win322 } from "node:path";
-import { promisify } from "node:util";
-
-// src/shared/prompt.ts
-var prompt_exports = {};
-__export(prompt_exports, {
-  assignmentPrompt: () => assignmentPrompt,
-  broadcastPrompt: () => broadcastPrompt,
-  chatNote: () => chatNote,
-  delegationTaskPrompt: () => delegationTaskPrompt,
-  handoffPrompt: () => handoffPrompt,
-  leadAttentionPrompt: () => leadAttentionPrompt,
-  leadNoticePrompt: () => leadNoticePrompt,
-  leadStartPrompt: () => leadStartPrompt,
-  memberStartPrompt: () => memberStartPrompt,
-  memberSystemPrompt: () => memberSystemPrompt,
-  mentionPrompt: () => mentionPrompt,
-  modeChangedPrompt: () => modeChangedPrompt,
-  orchestratorPrompt: () => orchestratorPrompt,
-  planReviewedPrompt: () => planReviewedPrompt,
-  planWaitingPrompt: () => planWaitingPrompt,
-  roleHeader: () => roleHeader,
-  stalledLine: () => stalledLine,
-  swarmKickoffPrompt: () => swarmKickoffPrompt,
-  swarmReminderPrompt: () => swarmReminderPrompt,
-  taskReminderPrompt: () => taskReminderPrompt,
-  teamChangedMessage: () => teamChangedMessage,
-  teamKickoffPrompt: () => teamKickoffPrompt,
-  teamRoundPrompt: () => teamRoundPrompt,
-  verdictLine: () => verdictLine
-});
-
 // src/shared/collab.ts
 var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
 var TASK_STATES = ["todo", "doing", "done", "dropped"];
@@ -434,7 +155,8 @@ function normalizeRun(run) {
     language: run.language ?? "en",
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
-    leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
+    // No notice is on its way when a run is read from disk: one that was when the worker stopped goes out again (#89).
+    leadMailNotified: run.leadInboxSeq ?? 0,
     leadCollectedAt: run.leadCollectedAt ?? "",
     events: Array.isArray(run.events) ? run.events : [],
     batches: Array.isArray(run.batches) ? run.batches : [],
@@ -898,9 +620,20 @@ function inboxOf(run, agentId) {
 function leadInbox(run) {
   return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
 }
-function inboxText(posts, lang = "en") {
+function previewPost(post, lang, target) {
+  if (post.author === "lead" || !["finding", "update"].includes(post.kind) || post.text.length <= 2e3) return post;
+  const warning = inLanguage(
+    lang,
+    "Preview only. Read relevant evidence through END before acting or reviewing",
+    "仅预览。行动或评审前须按页读完相关原文至 END",
+    "僅預覽。行動或評審前須按頁讀完相關原文至 END"
+  );
+  return { ...post, text: post.text.slice(0, 400) + "\n…\n" + post.text.slice(-180) + `
+[${warning}] agent-team ${target} '{"post":${post.seq}}'` };
+}
+function inboxText(posts, lang = "en", target) {
   if (!posts.length) return "";
-  return [WORDS[lang].inbox(posts.length), ...posts.map((post) => postLine(post, lang))].join("\n");
+  return [WORDS[lang].inbox(posts.length), ...posts.map((post) => postLine(target ? previewPost(post, lang, target) : post, lang))].join("\n");
 }
 function markInbox(run, agentId, seq, now2) {
   if (agentId === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq) };
@@ -1196,6 +929,322 @@ function continuationNotice(run, decisionsOnly = false) {
   ) + decisionInstructions(run);
 }
 
+// src/shared/delta.ts
+function deltaStatus(run, after, runId) {
+  const reset = runId !== void 0 && runId !== run.id || after !== void 0 && (after > run.eventSeq || after + 1 < (run.events[0]?.seq ?? run.eventSeq + 1));
+  const events = reset || after === void 0 ? [] : run.events.filter((e) => e.seq > after);
+  const page = events.slice(0, 12);
+  const cursor = page.at(-1)?.seq ?? run.eventSeq;
+  const counts = {};
+  for (const task of run.tasks) counts[task.state] = (counts[task.state] ?? 0) + 1;
+  return JSON.stringify({
+    runId: run.id,
+    mode: run.mode,
+    status: run.status,
+    round: run.round,
+    counts,
+    working: run.members.filter((m) => m.state === "working").map((m) => m.role),
+    waiting: run.members.filter((m) => m.state === "attention").map((m) => m.role),
+    failed: run.members.filter((m) => !m.retired && m.state === "failed").map((m) => m.role),
+    approvals: pendingPlans(run).map((t) => t.id),
+    locks: run.claims.length,
+    unread: leadInbox(run).length,
+    lastPost: run.posts.at(-1)?.seq ?? 0,
+    cursor,
+    more: cursor < run.eventSeq,
+    reset,
+    events: page.map((e) => [e.seq, e.component, e.action, e.subject.slice(0, 100)])
+  });
+}
+function postPage(run, seq, offset = 0, limit = 4e3) {
+  const post = run.posts.find((p) => p.seq === seq);
+  if (!post || offset > post.text.length) return;
+  let end = Math.min(offset + limit, post.text.length);
+  if (end < post.text.length && /[\uD800-\uDBFF]/.test(post.text[end - 1])) end++;
+  const text2 = postLine({ ...post, text: post.text.slice(offset, end) }, run.language);
+  return text2 + (end < post.text.length ? `
+→ {"post":${seq},"offset":${end}}` : "\n[END]");
+}
+
+// src/worker/main.ts
+import { chmodSync as chmodSync3, realpathSync as realpathSync2, unlinkSync as unlinkSync3 } from "node:fs";
+import { createServer } from "node:net";
+import { homedir as homedir6 } from "node:os";
+import { dirname as dirname4, join as join11 } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// src/shared/json.ts
+function toJson(value) {
+  return value === void 0 ? value : JSON.parse(JSON.stringify(value));
+}
+
+// src/shared/paths.ts
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, posix, win32 } from "node:path";
+function rootKey(pluginRoot2) {
+  return createHash("sha256").update(pluginRoot2).digest("hex").slice(0, 12);
+}
+function folderKey(pluginRoot2, os) {
+  return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
+}
+var SOCKET_MAX = 100;
+function socketPath(pluginRoot2, os = process.platform, home2 = homedir(), uid = process.getuid?.()) {
+  const key2 = folderKey(pluginRoot2, os);
+  if (os === "win32") return `\\\\.\\pipe\\orca-ensemble-${key2}`;
+  const own2 = posix.join(home2, ".orca-ensemble", `${key2}.sock`);
+  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-ensemble-${uid ?? "user"}/${key2}.sock`;
+}
+function socketOwner(path, uid = process.getuid?.()) {
+  if (path.startsWith("\\\\")) return "own";
+  try {
+    const stat2 = lstatSync(path);
+    if (!stat2.isSocket()) return "none";
+    return uid === void 0 || stat2.uid === uid ? "own" : "foreign";
+  } catch {
+    return "none";
+  }
+}
+function connectionDenied(error2) {
+  return error2?.code === "EPERM" || error2?.code === "EACCES";
+}
+function orcaCliName(os = process.platform) {
+  return os === "win32" ? "orca.exe" : "orca";
+}
+function commandLineTooLong(error2, os = process.platform) {
+  return os === "win32" && error2?.code === "ENAMETOOLONG" ? "The prompt is too long for a Windows command line (about 32,000 characters at most); shorten it." : null;
+}
+function baseName(path, os = process.platform) {
+  if (os === "win32") return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  return path.split("/").pop() ?? "";
+}
+function workspaceParts(workspaceId) {
+  if (!workspaceId) return { projectId: null, path: null };
+  const at = workspaceId.indexOf("::");
+  if (at < 0) return { projectId: null, path: null };
+  const path = workspaceId.slice(at + 2).replace(/::workspace:[0-9a-f-]{36}$/, "");
+  return { projectId: workspaceId.slice(0, at), path };
+}
+function isWslPath(path) {
+  return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
+}
+function isWindowsPath(path) {
+  return /^[A-Za-z]:[\\/]|^\\\\/.test(path);
+}
+var VERSION_FOLDER = /^[0-9a-f]{64}$/;
+function versionsFolder(pluginRoot2, os = process.platform) {
+  const path = os === "win32" ? win32 : posix;
+  return VERSION_FOLDER.test(path.basename(pluginRoot2)) ? path.dirname(pluginRoot2) : null;
+}
+function otherVersions(pluginRoot2, os = process.platform) {
+  const parent = versionsFolder(pluginRoot2, os);
+  if (!parent) return [];
+  const path = os === "win32" ? win32 : posix;
+  try {
+    return readdirSync(parent).filter((name2) => VERSION_FOLDER.test(name2)).map((name2) => path.join(parent, name2)).filter((root) => root !== pluginRoot2);
+  } catch {
+    return [];
+  }
+}
+function dataDir(pluginRoot2, os = process.platform) {
+  return join(homedir(), ".orca-ensemble", folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
+}
+function versionDataDir(pluginRoot2, os = process.platform) {
+  return join(homedir(), ".orca-ensemble", folderKey(pluginRoot2, os));
+}
+function currentFile(home2 = homedir()) {
+  return join(home2, ".orca-ensemble", "current.json");
+}
+var ENV = {
+  socket: "AGENT_TEAM_SOCKET",
+  bin: "AGENT_TEAM_BIN",
+  node: "AGENT_TEAM_NODE"
+};
+
+// src/worker/adapter.ts
+import { execFile as execFile2, execFileSync } from "node:child_process";
+import { existsSync as existsSync3 } from "node:fs";
+import { homedir as homedir2, platform } from "node:os";
+import { delimiter, dirname, isAbsolute, join as join3, posix as posix3, win32 as win323 } from "node:path";
+
+// src/shared/agents.ts
+var SURFACES = ["chat", "terminal"];
+var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
+var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
+var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["hermes"]);
+var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
+var AGENT_COMMANDS = {
+  antigravity: "agy",
+  "claude-agent-teams": "claude",
+  cursor: "cursor-agent",
+  dsh: "dsh-tui",
+  kiro: "kiro-cli",
+  "qwen-code": "qwen"
+};
+var agentCommand = (agent) => AGENT_COMMANDS[agent] ?? agent;
+var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "antigravity", "dsh"]);
+function surfaceOf(runtime) {
+  const agent = runtime.agent.trim();
+  if (agent === "opencode2" && runtime.openCodeAgent?.trim()) return "terminal";
+  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
+  if (runtime.surface === "chat") return "chat";
+  if (!canChat(agent)) return "terminal";
+  return runtime.surface ?? "chat";
+}
+var CHAT_HANDLE_PREFIX = "structured-agent-session-";
+var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
+var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
+function chatHandleFromPaneKey(paneKey) {
+  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
+  const at = paneKey.indexOf(":");
+  return at < 0 ? paneKey : paneKey.slice(0, at);
+}
+var CLI_MODEL_FLAGS = {
+  pi: { model: "--model", effort: "--thinking" },
+  claude: { model: "--model", effort: "--effort" },
+  codex: { model: "--model" }
+};
+function cliModelArgs(agent, model, effort, existing = []) {
+  const flags = CLI_MODEL_FLAGS[agent.trim()];
+  if (!flags || !model) return null;
+  const has = (flag) => existing.some((word) => word === flag || flag === "--model" && (word === "-m" || word.startsWith("-m=")) || word.startsWith(`${flag}=`));
+  const args = [];
+  if (!has(flags.model)) args.push(flags.model, model);
+  if (effort && flags.effort && !has(flags.effort)) args.push(flags.effort, effort);
+  return args.length ? args : null;
+}
+var FULL_ACCESS_ARGS = {
+  claude: "--dangerously-skip-permissions",
+  codebuddy: "--dangerously-skip-permissions",
+  codex: "--dangerously-bypass-approvals-and-sandbox",
+  gemini: "--yolo",
+  cursor: "--yolo",
+  kimi: "--auto",
+  opencode: "--auto",
+  opencode2: "--auto",
+  antigravity: "--dangerously-skip-permissions",
+  zcode: "--mode yolo",
+  "qwen-code": "--approval-mode yolo",
+  droid: "--auto high",
+  grok: "--permission-mode bypassPermissions",
+  kiro: "--trust-all-tools",
+  hermes: "--yolo",
+  copilot: "--yolo"
+};
+var AUTO_ARGS = {
+  claude: "--permission-mode auto",
+  codex: "--approve-for-me"
+};
+var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
+var indexOfRun = (words, run, text2) => words.findIndex((_, at) => run.every((word, k) => at + k < words.length && text2(words[at + k]) === word));
+var PLAIN = { text: (word) => word, make: (text2) => text2 };
+function withFullAccess(agent, words, before, kind = PLAIN) {
+  const full = FULL_ACCESS_ARGS[agent.trim()];
+  if (!full) return { words: [...words], added: 0 };
+  const yolo = wordsOf(full);
+  if (indexOfRun(words, yolo, kind.text) >= 0) return { words: [...words], added: 0 };
+  let next = [...words];
+  let at = before;
+  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
+  const autoAt = auto.length ? indexOfRun(next, auto, kind.text) : -1;
+  if (autoAt > 0) {
+    next.splice(autoAt, auto.length);
+    if (autoAt < at) at -= auto.length;
+  }
+  next = [...next.slice(0, at), ...yolo.map(kind.make), ...next.slice(at)];
+  return { words: next, added: next.length - words.length };
+}
+function parsePiModels(output) {
+  const models = [];
+  for (const line of output.split("\n")) {
+    const columns = line.trim().split(/\s{2,}/);
+    if (columns.length < 2 || columns[0] === "provider") continue;
+    const [provider, model] = columns;
+    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
+    models.push(`${provider}/${model}`);
+  }
+  return [...new Set(models)];
+}
+function parseOmpModels(output) {
+  let catalog;
+  try {
+    catalog = JSON.parse(output);
+  } catch {
+    return null;
+  }
+  const rows = catalog?.models;
+  if (!Array.isArray(rows)) return null;
+  const selectors = /* @__PURE__ */ new Set();
+  for (const row of rows) {
+    const selector = row?.selector;
+    if (typeof selector === "string" && selector.trim()) selectors.add(selector.trim());
+  }
+  return [...selectors];
+}
+function resolvePiModel(model, known) {
+  const wanted = model.trim();
+  if (!known.length) return { ok: true, model: wanted };
+  const lower = wanted.toLowerCase();
+  const exact = known.find((entry) => entry.toLowerCase() === lower);
+  if (exact) return { ok: true, model: exact };
+  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
+  if (byId.length === 1) return { ok: true, model: byId[0] };
+  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
+  if (wanted.includes("/")) return { ok: true, model: wanted };
+  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
+  return { ok: false, error: "unknown", matches: near };
+}
+
+// src/worker/caller.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+var callers = new AsyncLocalStorage();
+function asCaller(caller, work) {
+  return caller ? callers.run(caller, work) : work();
+}
+function currentCaller() {
+  return callers.getStore() ?? null;
+}
+function callerIs(handle) {
+  const caller = currentCaller();
+  return caller && handle && caller.handle === handle ? caller : null;
+}
+
+// src/worker/hooks.ts
+import { execFile } from "node:child_process";
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
+import { posix as posix2, win32 as win322 } from "node:path";
+import { promisify } from "node:util";
+
+// src/shared/prompt.ts
+var prompt_exports = {};
+__export(prompt_exports, {
+  assignmentPrompt: () => assignmentPrompt,
+  broadcastPrompt: () => broadcastPrompt,
+  chatNote: () => chatNote,
+  delegationTaskPrompt: () => delegationTaskPrompt,
+  handoffPrompt: () => handoffPrompt,
+  leadAttentionPrompt: () => leadAttentionPrompt,
+  leadNoticePrompt: () => leadNoticePrompt,
+  leadStartPrompt: () => leadStartPrompt,
+  memberStartPrompt: () => memberStartPrompt,
+  memberSystemPrompt: () => memberSystemPrompt,
+  mentionPrompt: () => mentionPrompt,
+  modeChangedPrompt: () => modeChangedPrompt,
+  orchestratorPrompt: () => orchestratorPrompt,
+  planReviewedPrompt: () => planReviewedPrompt,
+  planWaitingPrompt: () => planWaitingPrompt,
+  roleHeader: () => roleHeader,
+  stalledLine: () => stalledLine,
+  swarmKickoffPrompt: () => swarmKickoffPrompt,
+  swarmReminderPrompt: () => swarmReminderPrompt,
+  taskReminderPrompt: () => taskReminderPrompt,
+  teamChangedMessage: () => teamChangedMessage,
+  teamKickoffPrompt: () => teamKickoffPrompt,
+  teamRoundPrompt: () => teamRoundPrompt,
+  verdictLine: () => verdictLine
+});
+
 // src/shared/focus.ts
 function focusBoard(run, role, lang, agentId) {
   const held = run.tasks.filter((t) => t.state === "doing" && (agentId ? t.owner === agentId : t.role?.toLowerCase() === role.toLowerCase()));
@@ -1235,7 +1284,7 @@ function recentBoard(run, lang, role) {
     "仅最近帖子。涉及历史决策或有疑问时，动手前回查",
     "僅最近貼文。涉及歷史決策或有疑問時，動手前回查"
   );
-  const page = boardPage(run, start, Infinity);
+  const page = boardPage({ ...run, posts: run.posts.slice(-5).map((p) => previewPost(p, lang, "read")) }, start, Infinity);
   const ids = new Set(run.tasks.filter((t) => t.role && role && mayTake({ role }, t) && (t.state === "doing" || t.state === "todo")).map((t) => t.id));
   const decisions = run.posts.filter((p) => p.seq <= start && p.author === "lead" && (p.text.match(/T[0-9]+/gi) ?? []).some((id) => ids.has(id.toUpperCase())));
   return decisions.map((p) => postLine(p, lang) + "\n").join("") + (start ? hint + ` (#1–${start}): ${MEMBER_TOOLS.read} '{"view":"focus","since":0}'
@@ -7930,7 +7979,7 @@ function teamRoundPrompt(run, since) {
 function mentionPrompt(run, posts) {
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}:`,
-    inboxText(posts),
+    inboxText(posts, "en", run.mode === "team" ? "read" : void 0),
     "",
     `Act on what concerns your part. Answer questions with \`${M.post}\` (kind "answer", to the author). Take a ready task if one is yours (\`${M.task}\`), otherwise post "done" with what changed and end your turn.`
   ].join("\n");
@@ -7960,7 +8009,7 @@ function leadNoticePrompt(run) {
 }
 function leadAttentionPrompt(run, mail, attention) {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} Run ${run.id} "${run.title}" needs you.`];
-  if (mail.length) lines.push("", inboxText(mail, "en"), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
+  if (mail.length) lines.push("", inboxText(mail, "en", run.mode === "team" ? "board" : void 0), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
   if (attention.length) lines.push("", `Waiting for the user (a permission prompt in their terminal or chat): ${attention.map((member) => `${member.title} (${member.role})`).join(", ")}. Tell the user which member needs them; it carries on once they answer.`);
   lines.push("", "Then end your turn: the plugin messages you again when the run needs you.");
   return lines.join("\n");
@@ -8334,7 +8383,7 @@ function teamRoundPrompt2(run, since) {
 function mentionPrompt2(run, posts) {
   return [
     `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}：`,
-    inboxText(posts, "zh"),
+    inboxText(posts, "zh", run.mode === "team" ? "read" : void 0),
     "",
     `处理与你负责部分相关的内容。用 \`${M2.post}\` 回答问题（kind "answer"，to 设为提问者）。如果有给你的就绪任务就接下（\`${M2.task}\`），否则发一条 "done" 帖子说明有什么变化，然后结束你的回合。`
   ].join("\n");
@@ -8365,7 +8414,7 @@ function leadNoticePrompt2(run) {
 }
 function leadAttentionPrompt2(run, mail, attention) {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} 运行 ${run.id}「${run.title}」需要你处理。`];
-  if (mail.length) lines.push("", inboxText(mail, "zh"), "", `用 \`${T2.broadcast}\` 或 \`${T2.send}\` 回复；如果涉及需求变更，先问用户。请用简体中文回复。`);
+  if (mail.length) lines.push("", inboxText(mail, "zh", run.mode === "team" ? "board" : void 0), "", `用 \`${T2.broadcast}\` 或 \`${T2.send}\` 回复；如果涉及需求变更，先问用户。请用简体中文回复。`);
   if (attention.length) lines.push("", `等待用户处理（在其终端或会话中的权限请求）：${attention.map((member) => `${member.title}（${member.role}）`).join("、")}。告诉用户是哪个成员需要他处理；用户回应后它会继续。`);
   lines.push("", "然后结束你的回合：运行需要你时插件会再给你发消息。");
   return lines.join("\n");
@@ -8741,7 +8790,7 @@ function teamRoundPrompt3(run, since) {
 function mentionPrompt3(run, posts) {
   return [
     `${PLUGIN_MESSAGE_PREFIX} 團隊執行 ${run.id}：`,
-    inboxText(posts, "zh-Hant"),
+    inboxText(posts, "zh-Hant", run.mode === "team" ? "read" : void 0),
     "",
     `處理與你負責部分相關的內容。用 \`${M3.post}\` 回答問題（kind "answer"，to 設為提問者）。如果有給你的就緒任務就接下（\`${M3.task}\`），否則發一則 "done" 貼文說明有什麼變化，然後結束你的回合。`
   ].join("\n");
@@ -8772,7 +8821,7 @@ function leadNoticePrompt3(run) {
 }
 function leadAttentionPrompt3(run, mail, attention) {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} 執行 ${run.id}「${run.title}」需要你處理。`];
-  if (mail.length) lines.push("", inboxText(mail, "zh-Hant"), "", `用 \`${T3.broadcast}\` 或 \`${T3.send}\` 回覆；如果涉及需求變更，先問使用者。請用繁體中文回覆。`);
+  if (mail.length) lines.push("", inboxText(mail, "zh-Hant", run.mode === "team" ? "board" : void 0), "", `用 \`${T3.broadcast}\` 或 \`${T3.send}\` 回覆；如果涉及需求變更，先問使用者。請用繁體中文回覆。`);
   if (attention.length) lines.push("", `等待使用者處理（在其終端機或對話中的權限請求）：${attention.map((member) => `${member.title}（${member.role}）`).join("、")}。告訴使用者是哪個成員需要處理；使用者回應後它會繼續。`);
   lines.push("", "然後結束你的回合：執行需要你時外掛會再傳訊息給你。");
   return lines.join("\n");
@@ -10129,8 +10178,18 @@ ${model ?? ""}`;
   piModels() {
     return this.agentModels("pi");
   }
-  async focusTerminal(terminalId) {
-    await this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId]).catch(() => void 0));
+  /**
+   * Shows an agent in Orca. Orca's host API and CLI can bring up a terminal, not a chat's tab: for a chat this opens its
+   * workspace, and `shown` says so (#90). Never throws; `shown` is null, with Orca's `error`, when nothing came up.
+   */
+  async focusTerminal(terminalId, workspaceId) {
+    const failed = (error2) => ({ shown: null, error: error2 instanceof Error ? error2.message : String(error2) });
+    if (isChatHandle(terminalId)) {
+      const workspace = worktreeSelector(workspaceId)?.replace(/^id:/, "");
+      if (!workspace) return { shown: null, error: "the chat's workspace is unknown" };
+      return this.orca.host.call("workspace.open", { workspaceId: workspace }).then(() => ({ shown: "workspace" }), failed);
+    }
+    return this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId])).then(() => ({ shown: "agent" }), failed);
   }
   async closeTerminal(terminalId) {
     await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]).catch(() => void 0));
@@ -11505,6 +11564,7 @@ async function setContinuation(lead, id, enabled) {
   if (enabled) await advance(id);
   return true;
 }
+var telling = /* @__PURE__ */ new Map();
 function advance(runId, depth = 0) {
   return asActor("plugin", () => moveAlong(runId, depth));
 }
@@ -11565,13 +11625,19 @@ async function moveAlong(runId, depth) {
       return started;
     }
     if (step.kind === "tell-lead") {
+      const underway = telling.get(runId);
+      if (underway) {
+        underway.more = true;
+        return current;
+      }
       const attention = step.attention.map((agentId) => {
         const member = memberOf(current, agentId);
         return { agentId, told: member.dispatchedAt, previous: member.attentionTold };
       });
-      action = { kind: "tell", mail: step.mail, previousMail: current.leadMailNotified, attention };
+      action = { kind: "tell", mail: step.mail, attention };
       let next = step.mail ? { ...current, leadMailNotified: Math.max(current.leadMailNotified, step.mail) } : current;
       for (const entry of attention) next = updateMember(next, entry.agentId, { attentionTold: entry.told }, now());
+      telling.set(runId, { more: false });
       return next;
     }
     if ((probed === "done" || probed === "waiting") && current.continuation && !isStaffing(runId) && store.leadRun(current.leadAgentId, true)?.id === runId) {
@@ -11652,19 +11718,25 @@ async function moveAlong(runId, depth) {
     return;
   }
   if (taken.kind === "tell") {
-    const run2 = store.get(runId);
-    const mail = leadInbox(run2).filter((post) => post.seq > Math.max(taken.previousMail, run2.leadInboxSeq) && post.seq <= taken.mail);
-    const attention = taken.attention.map((entry) => memberOf(run2, entry.agentId)).filter((member) => !!member);
-    const sent2 = mail.length || attention.length ? await sendWhenIdle(run2.leadAgentId, promptsFor(run2.language).leadAttentionPrompt(run2, mail, attention), 4).catch(() => false) : true;
-    if (sent2) {
-      await store.mutate(runId, (current) => mail.length ? markInbox(current, "lead", mail.at(-1).seq, now()) : current);
-      if (mail.length || attention.length) await store.log(runId, [{ component: run2.mode === "delegation" ? "reports" : "board", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: mail.length ? `#${mail.at(-1).seq}` : "attention", note: excerpt([...mail.map((post) => post.text), ...attention.map((member) => `${member.title}: needs the user`)].join(" · "), 140) }]);
-    } else {
-      await store.mutate(runId, (current) => {
-        let back = current.leadMailNotified === taken.mail ? { ...current, leadMailNotified: taken.previousMail } : current;
-        for (const entry of taken.attention) if (memberOf(back, entry.agentId)?.attentionTold === entry.told) back = updateMember(back, entry.agentId, { attentionTold: entry.previous }, now());
-        return back;
-      });
+    try {
+      const run2 = store.get(runId);
+      const mail = leadInbox(run2).filter((post) => post.seq <= taken.mail);
+      const attention = taken.attention.map((entry) => memberOf(run2, entry.agentId)).filter((member) => !!member);
+      const sent2 = mail.length || attention.length ? await sendWhenIdle(run2.leadAgentId, promptsFor(run2.language).leadAttentionPrompt(run2, mail, attention), 4).catch(() => false) : true;
+      if (sent2) {
+        await store.mutate(runId, (current) => mail.length ? markInbox(current, "lead", mail.at(-1).seq, now()) : current);
+        if (mail.length || attention.length) await store.log(runId, [{ component: run2.mode === "delegation" ? "reports" : "board", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: mail.length ? `#${mail.at(-1).seq}` : "attention", note: excerpt([...mail.map((post) => post.text), ...attention.map((member) => `${member.title}: needs the user`)].join(" · "), 140) }]);
+      } else {
+        await store.mutate(runId, (current) => {
+          let back = { ...current, leadMailNotified: current.leadInboxSeq };
+          for (const entry of taken.attention) if (memberOf(back, entry.agentId)?.attentionTold === entry.told) back = updateMember(back, entry.agentId, { attentionTold: entry.previous }, now());
+          return back;
+        });
+      }
+    } finally {
+      const { more } = telling.get(runId);
+      telling.delete(runId);
+      if (more) void advance(runId).catch((error2) => console.error(`[ensemble] telling the lead of ${runId}`, error2));
     }
     return;
   }
@@ -11999,7 +12071,7 @@ async function withLeadMail(leadId, result, lang) {
   if (!mail.length && !plans.length) return result;
   if (mail.length) await store.mutate(run.id, (current) => markInbox(current, "lead", mail.at(-1).seq, now()));
   const extra = [
-    inboxText(mail, lang),
+    inboxText(mail, lang, run.mode === "team" ? "board" : void 0),
     plans.length ? `${inLanguage(lang, `📝 Plans waiting for your approval (${LEAD_TOOLS.tasks}, review):`, `📝 等你审批的计划（${LEAD_TOOLS.tasks}，review）：`, `📝 等你審核的計畫（${LEAD_TOOLS.tasks}，review）：`)}
 ${plans.map((task) => `- ${task.id} "${task.title}" ${inLanguage(lang, "by", "提交者", "提交者")} ${task.ownerTitle}: ${excerpt(task.plan.text, 400)}`).join("\n")}` : ""
   ].filter(Boolean).join("\n\n");
@@ -12020,7 +12092,7 @@ async function withMail(runId, agentId, result) {
   });
   const P = promptsFor(run.language);
   const heading = inLanguage(run.language, "🧾 The lead decided on your plans:", "🧾 协调器对你的计划作出了决定：", "🧾 協調者對你的計畫作出了決定：");
-  const extra = [inboxText(mail, run.language), verdicts.length ? `${heading}
+  const extra = [inboxText(mail, run.language, run.mode === "team" ? "read" : void 0), verdicts.length ? `${heading}
 ${verdicts.map((task) => `- ${P.verdictLine(task)}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
   return { ...result, text: `${result.text ?? ""}
 
@@ -12217,16 +12289,22 @@ function buildTools(lang) {
       "团队的角色和候选成员、本会话的协作模式（团队、委派、自动或无）、你建的角色以及进行中的运行。处理每个需求前先调用它。",
       "團隊的角色和候選成員、本工作階段的協作模式（團隊、委派、自動或無）、你建的角色以及進行中的執行。處理每個需求前先呼叫它。"
     ),
-    input: object({}),
-    async execute(_input, { agent }) {
+    input: object({
+      view: _enum(["delta", "full"]).optional().describe("delta: read-only summary, pass back runId and cursor for subsequent changes"),
+      cursor: number2().int().nonnegative().optional(),
+      runId: string2().optional()
+    }),
+    async execute({ view, cursor, runId }, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
+      if (view === "delta") return ok(run ? deltaStatus(run, cursor, runId) : '{"runId":null}');
       const source = ctx.locked ? tr(" (auto settled on it; locked for this session)", "（自动模式已确定，本会话锁定）", "（自動模式已確定，本工作階段鎖定）") : ctx.override ? tr(` (switched by the user for this session; the team file says ${ctx.team.mode})`, `（用户为本会话切换；团队文件设置为 ${modeName(ctx.team.mode)}）`, `（使用者為本工作階段切換；團隊檔案設定為 ${modeName(ctx.team.mode)}）`) : tr(" (from the team file)", "（来自团队文件）", "（來自團隊檔案）");
       return leadMail(agent.id, ok([
         tr(`Team file: ${ctx.file}`, `团队文件：${ctx.file}`, `團隊檔案：${ctx.file}`) + (ctx.team.goal.trim() ? tr(` · goal: ${ctx.team.goal.trim()}`, ` · 目标：${ctx.team.goal.trim()}`, ` · 目標：${ctx.team.goal.trim()}`) : ""),
         tr(`Mode: ${ctx.effective}${source}.`, `模式：${modeName(ctx.effective)}${source}。`, `模式：${modeName(ctx.effective)}${source}。`),
         MODE_HINT[ctx.effective],
         "",
+        tr("After initial setup use events, not polling. For changes use", "首次配置后等事件，勿轮询。查增量用", "首次設定後等事件，勿輪詢。查增量用") + ` agent-team status '{"view":"delta"}' → runId + cursor (reset: full status, unread: board). ` + tr("Post a summary and evidence path. Read relevant material before review.", "长文发摘要和证据路径，评审前查相关全文。", "長文發摘要和證據路徑，評審前查相關全文。"),
         rosterText(ctx),
         "",
         run ? runSummary(run) : tr("No run yet.", "还没有运行。", "還沒有執行。")
@@ -12830,13 +12908,20 @@ ${text2}`, { runId: run.id, final, members: run.members.map(({ role, title, stat
     title: tr("Read the team board", "读取团队黑板", "讀取團隊黑板"),
     description: tr("Team mode: read the shared board of the current team run: the task board, the brief and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "团队模式：读取当前团队运行的共享黑板：任务板、需求简报和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。", "團隊模式：讀取目前團隊執行的共享黑板：任務看板、需求簡報和每個成員的貼文。給出 task 時讀取單個任務的全文：說明、完整結果、計畫和退回意見。"),
     input: object({
+      post: number2().int().positive().optional().describe("Read one post by number; follow offset to END"),
+      offset: number2().int().nonnegative().optional(),
+      limit: number2().int().min(1).max(8e3).optional(),
       since: number2().int().min(0).optional().describe(tr("Only posts after this number", "只读取这个编号之后的帖子", "只讀取這個編號之後的貼文")),
       task: string2().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板", "任務編號，例如 T1：只顯示這個任務的全文，不顯示黑板"))
     }),
-    async execute({ since, task }, { agent }) {
+    async execute({ post, offset, limit, since, task }, { agent }) {
       await leadContext(agent);
       const run = leadTeamRun(agent.id);
       if (!run) return fail(tr("There is no team run.", "没有团队运行。", "沒有團隊執行。"));
+      if (post !== void 0) {
+        const page2 = postPage(run, post, offset, limit);
+        return page2 === void 0 ? fail("Unknown post or offset") : ok(page2);
+      }
       if (task) return leadMail(agent.id, oneTask(run, task));
       const page = boardPage(run, since ?? 0, BOARD_LIMIT);
       await store.mutate(run.id, (current) => ({ ...current, leadReadSeq: Math.max(current.leadReadSeq, page.lastSeq) }));
@@ -12896,11 +12981,14 @@ ${page.text}`));
     title: tr("Read the team board", "读取团队黑板", "讀取團隊黑板"),
     description: tr("Read your team run's shared board: the brief the user agreed, the task board, claimed files and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "读取你所在团队运行的共享黑板：用户确认的需求简报、任务板、已认领的文件和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。", "讀取你所在團隊執行的共享黑板：使用者確認的需求簡報、任務看板、已認領的檔案和每個成員的貼文。給出 task 時讀取單個任務的全文：說明、完整結果、計畫和退回意見。"),
     input: object({
+      post: number2().int().positive().optional().describe("Read one post by number; follow offset to END"),
+      offset: number2().int().nonnegative().optional(),
+      limit: number2().int().min(1).max(8e3).optional(),
       view: _enum(["focus", "full", "goal"]).optional().describe(tr("goal: full team policy, focus: own work and dependencies, full: all tasks (default).", "goal 团队规则全文，focus 仅本人任务及依赖，full 全板（默认）。", "goal 團隊規則全文，focus 僅本人任務及依賴，full 全板（預設）。")),
       since: number2().int().min(0).optional().describe(tr("Only posts after this number; all posts and the brief when omitted", "只读取这个编号之后的帖子；不填则读取全部帖子和简报", "只讀取這個編號之後的貼文；不填則讀取全部貼文和簡報")),
       task: string2().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板", "任務編號，例如 T1：只顯示這個任務的全文，不顯示黑板"))
     }),
-    async execute({ since, task, view }, { agent }) {
+    async execute({ post, offset, limit, since, task, view }, { agent }) {
       await store.load();
       if (view === "goal") {
         const run2 = store.memberRun(agent.id);
@@ -12911,6 +12999,10 @@ ${page.text}`));
       const found = await memberTeamRun(agent.id);
       if (!found) return fail(notInTeam);
       const { run, member } = found;
+      if (post !== void 0) {
+        const page2 = postPage(run, post, offset, limit);
+        return page2 === void 0 ? fail("Unknown post or offset") : ok(page2);
+      }
       if (task) return withMail(run.id, agent.id, oneTask(run, task));
       const claims = run.claims.length ? `
 
@@ -13325,7 +13417,7 @@ ${fieldsOf(tool.input).join("\n")}` };
   try {
     const result = await asCaller(caller, () => asActor(actor, () => tool.execute(parsed.data, { agent: { id: terminalId, workspaceId: request.workspaceId }, signal: controller.signal })));
     let text2 = result.text ?? "";
-    if (lead && tool.name === LEAD_TOOLS.status && (!shown.has(terminalId) || request.input?.instructions === true)) {
+    if (lead && tool.name === LEAD_TOOLS.status && request.input?.view !== "delta" && (!shown.has(terminalId) || request.input?.instructions === true)) {
       shown.add(terminalId);
       const ctx = await leadContext({ id: terminalId });
       text2 = `${promptsFor(lang).orchestratorPrompt(ctx.team, ctx.file)}
@@ -13807,9 +13899,14 @@ ${prompt}`, focus: false });
     openReport,
     start,
     adopt,
+    // `shown` is "workspace" for a chat: Orca lets a plugin open the chat's workspace, not its tab. `title` is what the
+    // tab is called, when the plugin named it (a member's).
     focus: async ({ terminalId }) => {
-      await adapter.focusTerminal(terminalId);
-      return { ok: true };
+      const member = store2.member(terminalId);
+      const lead = store2.lead(member?.leadTerminalId ?? terminalId);
+      const seen = adapter.agents.get(terminalId);
+      const { shown: shown2, error: error2 } = await adapter.focusTerminal(terminalId, lead?.workspaceId ?? seen?.workspaceListId ?? seen?.workspaceId);
+      return { ok: shown2 !== null, shown: shown2, ...member ? { title: member.title } : {}, ...error2 ? { error: error2 } : {} };
     },
     endSession: async ({ terminalId }) => {
       await endLead(terminalId);
@@ -13929,6 +14026,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team in Orca,
       --worktree <name>           run in a new worktree of the project instead of <path> itself
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
+  ${CLIENT_BIN} delta <run> [cursor]            Read-only counters and new events, without waking agents
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
                                                  a brief waits for confirmation, or it needs a permission
@@ -14194,6 +14292,12 @@ async function handleClient(request, deps) {
         if (now2() >= deadline) return ok2([head, `Still planning after ${seconds} s: the planner keeps working in Orca; check the Teams tab.`], { planner: job, file: started.file });
         await sleep2(2e3);
       }
+    }
+    case "delta": {
+      const [id, raw] = words;
+      if (!id || raw !== void 0 && !/^\d+$/.test(raw)) return fail2("Expected delta <run> [cursor]");
+      const snapshot = await deps.delta?.(id, raw === void 0 ? void 0 : Number(raw));
+      return snapshot ? ok2([snapshot], JSON.parse(snapshot)) : fail2("Unknown run");
     }
     case "status": {
       const found = await lead(words[0]);
@@ -14644,7 +14748,11 @@ async function activate(orca2) {
     return inLanguage(languageFromLocale(locale), "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.", "在右侧「智能体团队」面板里选择团队并开始。也可以在新 agent 的第一条消息开头写 @team。", "在右側「代理團隊」面板裡選擇團隊並開始。也可以在新 agent 的第一條訊息開頭寫 @team。");
   });
   const serve = (request, caller) => {
-    if (request.client) return handleClient(request, { setContinuation, api, lastReply: lastMessage, send: (id, text2) => adapter.send(id, text2), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { delta: async (id, cursor) => {
+      await store2.load();
+      const run = store2.get(id);
+      return run ? deltaStatus(run, cursor, id) : void 0;
+    }, setContinuation, api, lastReply: lastMessage, send: (id, text2) => adapter.send(id, text2), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
