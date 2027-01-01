@@ -1,20 +1,18 @@
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { isChinese, type PromptLanguage } from "../shared/modes";
-
-// Snapshot at lead creation. A plugin reload must not change an existing team's contract.
-export const hasBenchmarkSkill = () => existsSync(join(homedir(), ".agents/skills/performance-testing-benchmark/SKILL.md"));
+import { inLanguage, type PromptLanguage } from "../shared/modes";
 
 export function skillCheck(lang: PromptLanguage): string {
-  return isChinese(lang)
-    ? "方案、审批、派单、交接和验收均须明示并核对适用技能的环境、权限和证据要求。"
-    : "State and verify applicable skill requirements for environment, permissions and evidence in plans, approvals, assignments, handoffs and acceptance.";
+  return inLanguage(lang,
+    "Carry applicable constraints, their sources, scope and required evidence through planning, approval, assignment, handoff and acceptance.",
+    "方案、审批、派单、交接和验收时，传递适用约束、来源、范围和证据要求。",
+    "方案、審批、派單、交接和驗收時，傳遞適用約束、來源、範圍和證據要求。",
+  );
 }
 
 export function skillPolicy(lang: PromptLanguage, lead: boolean): string {
-  const common = isChinese(lang)
-    ? "执行、评审和验收前重读适用技能，对照用户原话核查任务卡与实证。正式性能测试或前后对比按 performance-testing-benchmark，默认独立临时 GitHub Actions 仓库。明确平台、可见性、runner、传输授权。仅用户明确指定才改本机，离线、同机、Docker 或批准实施均不代表指定本机。保留原库提交推送限制，单独核实临时库权限。仅已核实公开的 GitHub 源且全部材料可公开并获授权才建 PUBLIC（ubuntu-latest），其余合规来源按技能用 PRIVATE，私有不代表获准外传。冲突、权限或可见性不明先停相关步骤并上报，继续独立工作。核对运行标识、实际环境、同机配对原始样本、正确性、阈值及清理证据。普通功能测试照常，试跑不作性能验收。"
-    : "Before execution, review and acceptance read applicable skills and check tasks and evidence against user instructions. Formal benchmarks and performance comparisons follow performance-testing-benchmark. Default to a separate temporary GitHub Actions repo. Specify platform, visibility, runner and transfer permission. Local requires explicit user choice, never inferred from offline, same host, Docker or implementation approval. Preserve source commit/push limits. Check temporary repo permissions separately. PUBLIC (ubuntu-latest) only for verified public GitHub sources with all materials cleared and authorized for publication. Other eligible sources use PRIVATE, which grants no transfer permission. Resolve conflicts or unclear permissions/visibility before affected steps, continuing independent work. Verify run IDs, actual environment, raw paired same-host samples, correctness, thresholds and cleanup. Ordinary functional tests proceed normally. Dry runs cannot certify performance.";
+  const common = inLanguage(lang,
+    "At each phase change and before execution, review or acceptance, check the user's words, project rules, applicable skills and actual permissions. Keep binding limits. Never broaden them without grounds, apply them to other targets or carry temporary planning limits into execution by default. Implementation approval grants no extra permissions. Verify outcomes against evidence. Cite conflicting sources and pause only affected actions until resolved. Continue independent authorized work.",
+    "阶段切换及执行、评审、验收前，按用户原话、项目规则、适用技能和实际权限重新核实。保留有效限制，不得无依据扩大、跨对象套用或将规划期临时限制自动沿用至实施。批准实施不授予额外权限。按实证验收。冲突时说明各方来源，解决前只暂停相关操作，继续其他已授权工作。",
+    "階段切換及執行、評審、驗收前，按使用者原話、專案規則、適用技能和實際權限重新核實。保留有效限制，不得無依據擴大、跨對象套用或將規劃期臨時限制自動沿用至實施。批准實施不授予額外權限。按實證驗收。衝突時說明各方來源，解決前只暫停相關操作，繼續其他已授權工作。",
+  );
   return lead ? skillCheck(lang) + "\n" + common : common;
 }

@@ -1,4 +1,3 @@
-import { hasBenchmarkSkill } from "./skill-policy";
 // Orca's hooks: every agent Orca starts gets the `agent-team` command on its PATH; a launch the plugin started gets its
 // real prompt and, for Claude, its standing instructions as an appended system prompt; and a new agent whose first
 // prompt starts with `@team` becomes a team's lead, which is how a native "new session" turns into a team session.
@@ -132,7 +131,7 @@ export async function nativeLead(deps: HookDeps, input: { terminalId: string; wo
   }
   const parts = workspaceParts(input.workspaceId);
   const session: LeadSession = {
-    skillPolicy: hasBenchmarkSkill(),
+    skillPolicy: true,
     terminalId: input.terminalId,
     workspaceId: input.workspaceId,
     path: input.path,

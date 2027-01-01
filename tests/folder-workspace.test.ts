@@ -174,5 +174,9 @@ describe("workspace selectors", () => {
     const started = await api.start({ workspaceId: id, workspacePath: root, team: { kind: "inline", team: team.team }, request: "go" });
     expect(adapter.launched[0]).toEqual({ path: root, workspaceId: id });
     expect(store.lead(started.terminalId)?.workspaceId).toBe(id);
+    expect(store.lead(started.terminalId)?.skillPolicy).toBe(true);
+    vi.spyOn(adapter, "sendIfIdle").mockResolvedValue(true);
+    await api.adopt({ terminalId: "adopted", workspaceId: id, path: root, team: { kind: "inline", team: team.team } });
+    expect(store.lead("adopted")?.skillPolicy).toBe(true);
   });
 });

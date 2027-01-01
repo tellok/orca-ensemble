@@ -28,6 +28,7 @@ export interface SessionRole {
 
 /** A lead's session: the terminal it runs in, its team and its mode. */
 export interface LeadSession {
+  // New leads opt in at creation. Preserve false or absent on restored sessions.
   skillPolicy?: boolean;
   terminalId: string;
   workspaceId: string | null;
