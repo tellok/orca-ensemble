@@ -13,13 +13,6 @@ import type { Check } from "./validate";
 
 type Where = "here" | "worktree";
 
-/** A worktree name from the request's first words, else the team's name. */
-function suggestName(request: string, team: TeamDraft): string {
-  const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  const fromRequest = slug(request.split(/\s+/).slice(0, 5).join(" ")).slice(0, 40).replace(/-+$/, "");
-  return fromRequest || slug(team.name) || "team-session";
-}
-
 export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraft; check: Check; onClose(): void; onStarted(path: string): void }) {
   const [request, setRequest] = useState("");
   const [mode, setMode] = useState<TeamMode>(team.mode);
@@ -58,7 +51,6 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
 
   const focusedPath = state?.focused?.path ?? null;
   const projects = state?.projects.filter((project) => project.kind === "git") ?? [];
-  const worktreeName = name.trim() || suggestName(request, team);
   const placeReady = where === "here" ? !!focusedPath : !!projectPath;
   const ready = !!check.team && !!request.trim() && !!state && placeReady && !busy;
 
@@ -74,7 +66,7 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
         request: request.trim(),
         mode,
         language: chosen,
-        ...(where === "here" ? { workspacePath: focusedPath! } : { projectPath, newWorkspace: { name: worktreeName, baseBranch: baseBranch.trim() || undefined } }),
+        ...(where === "here" ? { workspacePath: focusedPath! } : { projectPath, newWorkspace: { name: name.trim(), baseBranch: baseBranch.trim() || undefined } }),
       });
       onStarted(result.path);
     } catch (reason) {
@@ -159,7 +151,7 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
               </label>
               <label className="te-slot">
                 <span className="te-label">{t("editor.startModal.worktreeName")}</span>
-                <input className="te-input mono" value={name} placeholder={suggestName(request, team)} spellCheck={false} onChange={(event) => setName(event.target.value)} />
+                <input className="te-input mono" value={name} placeholder={t("app.start.autoWorktreeName")} spellCheck={false} onChange={(event) => setName(event.target.value)} />
               </label>
               <label className="te-slot">
                 <span className="te-label">{t("editor.startModal.baseBranch")}</span>

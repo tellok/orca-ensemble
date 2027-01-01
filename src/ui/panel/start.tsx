@@ -83,7 +83,6 @@ export function StartTab({
   const overrideTeam = choice ? overrides[choice.key] : undefined;
   const activeTeam = overrideTeam ?? choice?.team ?? null;
   const canNew = focused?.projectKind === "git" && !!focused.projectPath;
-  const suggestedName = (request.trim().split("\n")[0] ?? "").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 36).toLowerCase() || "team-task";
 
   if (!focused) return <Empty icon="folder">{t("app.start.noWorkspace")}</Empty>;
   if (remote) return <Empty icon="folder">{t("app.localOnly")}</Empty>;
@@ -98,7 +97,7 @@ export function StartTab({
       request,
       ...(mode === "team-default" ? {} : { mode }),
       ...(language === "auto" ? {} : { language }),
-      ...(where === "new" && canNew ? { projectPath: focused.projectPath!, newWorkspace: { name: name.trim() || suggestedName } } : { workspacePath: focused.path, workspaceId: focused.workspaceId }),
+      ...(where === "new" && canNew ? { projectPath: focused.projectPath!, newWorkspace: { name: name.trim() } } : { workspacePath: focused.path, workspaceId: focused.workspaceId }),
     };
     void call("start", input, 200_000)
       .then((result) => {
@@ -168,7 +167,7 @@ export function StartTab({
         <Segmented<"here" | "new"> stretch value={where} onChange={setWhere} options={[{ value: "here", label: t("app.start.here") }, ...(canNew ? [{ value: "new" as const, label: t("app.start.newWorktree") }] : [])]} />
         {where === "new" && canNew ? (
           <Field label={t("app.start.worktreeName")} hint={t("app.start.worktreeHint", { project: focused.projectName ?? "" })}>
-            <input className="input" value={name} placeholder={suggestedName} onChange={(event) => setName(event.target.value)} />
+            <input className="input" value={name} placeholder={t("app.start.autoWorktreeName")} onChange={(event) => setName(event.target.value)} />
           </Field>
         ) : (
           <span className="tiny muted">{focused.name}{focused.branch ? ` · ${focused.branch}` : ""}</span>
