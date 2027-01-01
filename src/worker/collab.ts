@@ -1,3 +1,4 @@
+import { skillCheck, skillPolicy } from "./skill-policy";
 import { deltaStatus, postPage } from "../shared/delta";
 import { workerTeam } from "./worker-goal";
 import { focusBoard, recentBoard } from "../shared/focus";
@@ -310,8 +311,9 @@ async function dispatch(ctx: LeadContext, leadId: string, spec: MemberSpec, prom
   const launchId = newLaunchId();
   // Only new team members have both a standing role and a full confirmed
   // kickoff. Reused sessions above still need the current role in the message.
-  const startup = freshKickoff ? await workerTeam(ctx.team, lang) : ctx.team;
+  let startup = freshKickoff ? await workerTeam(ctx.team, lang) : ctx.team;
   if (freshKickoff && startup !== ctx.team) prompt = freshKickoff();
+  if (ctx.lead.skillPolicy) startup = { ...startup, goal: [startup.goal, skillPolicy(lang, false)].filter(Boolean).join("\n") };
   const systemPrompt = P.memberSystemPrompt(startup, spec);
   const wanted = surfaceOf(spec);
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
@@ -1617,6 +1619,7 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
         tr(`Team file: ${ctx.file}`, `团队文件：${ctx.file}`, `團隊檔案：${ctx.file}`) + (ctx.team.goal.trim() ? tr(` · goal: ${ctx.team.goal.trim()}`, ` · 目标：${ctx.team.goal.trim()}`, ` · 目標：${ctx.team.goal.trim()}`) : ""),
         tr(`Mode: ${ctx.effective}${source}.`, `模式：${modeName(ctx.effective)}${source}。`, `模式：${modeName(ctx.effective)}${source}。`),
         MODE_HINT[ctx.effective],
+        ...(ctx.lead.skillPolicy ? [skillPolicy(lang, true)] : []),
         "",
         tr("After initial setup use events, not polling. For changes use", "首次配置后等事件，勿轮询。查增量用", "首次設定後等事件，勿輪詢。查增量用") +
           ` agent-team status '{"view":"delta"}' → runId + cursor (reset: full status, unread: board). ` +
@@ -1837,6 +1840,7 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await store.setPendingBrief(agent.id, pending);
       const shown = [
+        ...(ctx.lead.skillPolicy ? [skillCheck(lang)] : []),
         briefText({ ...recorded, userConfirmation: "" }, lang),
         "",
         tr("Task plan:", "任务计划：", "任務計畫："),

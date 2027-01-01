@@ -1,3 +1,4 @@
+import { hasBenchmarkSkill } from "./skill-policy";
 // What the panel, the team editor and the run report ask the worker for (`plugin.request`).
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -318,7 +319,7 @@ export function createApi(deps: ApiDeps) {
     const prompt = P.leadStartPrompt(team, sourceLabel, input.request);
     const systemPrompt = P.orchestratorPrompt(team, sourceLabel);
     const chatMarked = `${promptsFor(language).chatNote(adapter.teamBin, adapter.teamShim)}\n\n${prompt}`;
-    const base = { projectId: null, projectName: "", source, team, language, mode: override, locked: null, roles: [], brief: null };
+    const base = { projectId: null, projectName: "", source, team, language, skillPolicy: hasBenchmarkSkill(), mode: override, locked: null, roles: [], brief: null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const marked = wanted === "chat" ? chatMarked : `[ensemble:${launchId}]\n${prompt}`;
@@ -358,7 +359,7 @@ export function createApi(deps: ApiDeps) {
     const override = input.mode && input.mode !== team.mode ? input.mode : null;
     const language = toLanguage(input.language ?? team.language, settings.language === "auto" ? languageFromLocale(deps.locale()) : settings.language);
     team = { ...team, language };
-    await store.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, language, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
+    await store.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, language, skillPolicy: hasBenchmarkSkill(), mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
     const label = picked.source.kind === "file" ? picked.source.file : `the team "${teamTitle(team)}"`;
     const sent = await adapter.sendIfIdle(input.terminalId, promptsFor(language).leadStartPrompt(team, label, ""));
     if (!sent) await adapter.send(input.terminalId, promptsFor(language).leadStartPrompt(team, label, ""));

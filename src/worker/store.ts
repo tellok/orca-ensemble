@@ -28,6 +28,7 @@ export interface SessionRole {
 
 /** A lead's session: the terminal it runs in, its team and its mode. */
 export interface LeadSession {
+  skillPolicy?: boolean;
   terminalId: string;
   workspaceId: string | null;
   /** The lead's checkout; members run here too. */

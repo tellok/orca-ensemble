@@ -453,6 +453,37 @@ describe("team mode through agent-team", () => {
     expect((await shim("lead1", "wait")).text).not.toContain("could not start");
     vi.restoreAllMocks();
   });
+  it("carries skill requirements through intake, chat review and terminal execution without changing the team", async () => {
+    const session = lead("team", "zh");
+    session.team.roles[1]!.surface = "chat";
+    await store.setLead({ ...session, skillPolicy: true });
+    const status = await shim("lead1", "status");
+    expect(status.text).toContain("方案、审批、派单、交接和验收");
+    const recorded = await shim("lead1", "brief", {
+      brief: { title: "Benchmark", goal: "Compare implementations", requirements: ["ABBA"], acceptance: ["paired samples"] },
+      tasks: [{ title: "Measure", role: "writer" }, { title: "Review", role: "checker" }],
+    });
+    expect(recorded.text).toContain("环境、权限和证据");
+    await store.setPendingBrief("lead1", { ...store.pendingBrief("lead1")!, confirmedBy: "panel" });
+    expect((await shim("lead1", "kickoff", { userConfirmation: "confirmed in panel" })).isError).toBe(false);
+    const terminal = fake.launched.find(item => item.surface === "terminal")!;
+    const chat = fake.launched.find(item => item.surface === "chat")!;
+    const system = store.launch(terminal.prompt.match(LAUNCH_MARKER)![1]!)!.systemPrompt!;
+    for (const text of [status.text!, system, chat.prompt]) {
+      expect(text.split("performance-testing-benchmark")).toHaveLength(2);
+      for (const part of ["平台、可见性、runner、传输授权", "仅用户明确指定", "原库提交推送限制", "私有不代表获准外传", "普通功能测试照常", "同机配对原始样本"]) expect(text).toContain(part);
+    }
+    expect(store.lead("lead1")!.team.goal).toBe("Keep secrets out of notes.");
+    expect((await shim("lead1", "status", { view: "delta" })).text).not.toContain("performance-testing-benchmark");
+  });
+
+  it("leaves legacy leads and their new members untouched", async () => {
+    await store.setLead(lead("delegation", "zh"));
+    expect((await shim("lead1", "status")).text).not.toContain("performance-testing-benchmark");
+    expect((await shim("lead1", "delegate", { tasks: [{ role: "checker", task: "Run tests" }], title: "Check" })).isError).toBe(false);
+    expect(fake.launched[0]!.prompt).not.toContain("performance-testing-benchmark");
+  });
+
   it("needs a brief and the user's confirmation, then fills the board and starts the roles", async () => {
     await store.setLead(lead("team"));
     expect((await shim("lead1", "kickoff", { userConfirmation: "yes" })).text).toContain("No brief is recorded");
